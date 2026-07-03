@@ -166,7 +166,7 @@ public abstract class AgentBase<T> : IAgent<T>
             ThreadId = threadId,
             RunId = input.RunId,
         };
-
+   
         await foreach (var evt in StreamAsyncCore(threadId, input, runtime, cancellationToken))
         {
             yield return evt;
@@ -363,115 +363,104 @@ public abstract class AgentBase<T> : IAgent<T>
     // ── Event factory helpers (Stream message lifecycle) ──
 
     /// <summary>
-    /// Begins a reasoning message by assigning a new message ID via <see cref="MessageBuilder.StartNew"/>
-    /// and returning a <see cref="ReasoningMessageStart"/> event.
-    /// Returns null if a reasoning message is already active.
+    /// Creates a <see cref="TextMessageStart"/> event for the given message ID.
     /// </summary>
-    protected ReasoningMessageStart? BeginReasoningMessage(AgentRuntimeData runtime)
+    protected static TextMessageStart CreateTextMessageStart(string messageId)
     {
-        if (runtime.ReasoningMessage.Ready)
-            return null;
-
-        var messageId = runtime.ReasoningMessage.StartNew();
-        return new ReasoningMessageStart
-        {
-            MessageId = messageId,
-        };
+        return new TextMessageStart { MessageId = messageId };
     }
 
     /// <summary>
-    /// Begins a text message by assigning a new message ID via <see cref="MessageBuilder.StartNew"/>
-    /// and returning a <see cref="TextMessageStart"/> event.
-    /// Returns null if a text message is already active.
+    /// Creates a <see cref="TextMessageChunk"/> event for the given message ID and delta.
     /// </summary>
-    protected TextMessageStart? BeginTextMessage(AgentRuntimeData runtime)
+    protected static TextMessageChunk CreateTextMessageChunk(string messageId, string delta)
     {
-        if (runtime.TextMessage.Ready)
-            return null;
-
-        var messageId = runtime.TextMessage.StartNew();
-        return new TextMessageStart
-        {
-            MessageId = messageId,
-        };
-    }
-
-    /// <summary>
-    /// Appends a reasoning delta to the runtime's reasoning message builder and returns
-    /// the corresponding <see cref="ReasoningMessageChunk"/> event.
-    /// Requires a message to be started (call <see cref="BeginReasoningMessage"/> first).
-    /// </summary>
-    protected ReasoningMessageChunk AppendReasoningDelta(AgentRuntimeData runtime, string delta)
-    {
-        runtime.ReasoningMessage.Append(delta);
-        return new ReasoningMessageChunk
-        {
-            MessageId = runtime.ReasoningMessage.MessageId!,
-            Delta = delta
-        };
-    }
-
-    /// <summary>
-    /// Appends a text delta to the runtime's text message builder and returns
-    /// the corresponding <see cref="TextMessageChunk"/> event.
-    /// Requires a message to be started (call <see cref="BeginTextMessage"/> first).
-    /// </summary>
-    protected TextMessageChunk AppendTextDelta(AgentRuntimeData runtime, string delta)
-    {
-        runtime.TextMessage.Append(delta);
         return new TextMessageChunk
         {
-            MessageId = runtime.TextMessage.MessageId!,
+            MessageId = messageId,
             Delta = delta
         };
     }
 
     /// <summary>
-    /// Registers a completed tool call from the stream into the runtime data
-    /// and returns a <see cref="ToolCallEnd"/> event.
+    /// Creates a <see cref="TextMessageEnd"/> event for the given message ID.
     /// </summary>
-    protected ToolCallEnd AddToolCall(AgentRuntimeData runtime, string toolCallId, string functionName, string arguments)
+    protected static TextMessageEnd CreateTextMessageEnd(string messageId)
     {
-        runtime.RegisterToolCall(toolCallId, functionName, arguments);
-        return new ToolCallEnd
-        {
-            ToolCallId = toolCallId
-        };
+        return new TextMessageEnd { MessageId = messageId };
     }
 
-    // ── Stream flush helpers ──
+    /// <summary>
+    /// Creates a <see cref="ReasoningMessageStart"/> event for the given message ID.
+    /// </summary>
+    protected static ReasoningMessageStart CreateReasoningMessageStart(string messageId)
+    {
+        return new ReasoningMessageStart { MessageId = messageId };
+    }
 
     /// <summary>
-    /// Flushes buffered text content from the runtime's <see cref="MessageBuilder"/>
-    /// into an <see cref="AssistantTextMessage"/> and yields a <see cref="TextMessageEnd"/> event.
+    /// Creates a <see cref="ReasoningMessageChunk"/> event for the given message ID and delta.
     /// </summary>
-    protected IEnumerable<IEvent> FlushTextContent(AgentRuntimeData runtime)
+    protected static ReasoningMessageChunk CreateReasoningMessageChunk(string messageId, string delta)
     {
-        if (runtime.TextMessage.MessageId == null)
-            yield break;
-
-        var messageId = runtime.TextMessage.MessageId;
-        runtime.FlushContentMessage();
-        yield return new TextMessageEnd
+        return new ReasoningMessageChunk
         {
             MessageId = messageId,
+            Delta = delta
         };
     }
 
     /// <summary>
-    /// Flushes buffered reasoning content from the runtime's <see cref="MessageBuilder"/>
-    /// into a <see cref="ReasoningMessage"/> and yields a <see cref="ReasoningMessageEnd"/> event.
+    /// Creates a <see cref="ReasoningMessageEnd"/> event for the given message ID.
     /// </summary>
-    protected IEnumerable<IEvent> FlushReasoningContent(AgentRuntimeData runtime)
+    protected static ReasoningMessageEnd CreateReasoningMessageEnd(string messageId)
     {
-        if (runtime.ReasoningMessage.MessageId == null)
-            yield break;
+        return new ReasoningMessageEnd { MessageId = messageId };
+    }
 
-        var messageId = runtime.ReasoningMessage.MessageId;
-        runtime.FlushReasoningMessage();
-        yield return new ReasoningMessageEnd
+    /// <summary>
+    /// Creates a <see cref="ToolCallEnd"/> event for the given tool call ID.
+    /// </summary>
+    protected static ToolCallEnd CreateToolCallEnd(string toolCallId)
+    {
+        return new ToolCallEnd { ToolCallId = toolCallId };
+    }
+
+    /// <summary>
+    /// Creates a <see cref="ToolCallStart"/> event for the given tool call.
+    /// </summary>
+    protected static ToolCallStart CreateToolCallStart(string toolCallId, string functionName)
+    {
+        return new ToolCallStart
         {
-            MessageId = messageId,
+            ToolCallId = toolCallId,
+            ToolCallName = functionName
+        };
+    }
+
+    /// <summary>
+    /// Creates a <see cref="ToolCallArgs"/> event with a chunk of argument data.
+    /// </summary>
+    protected static ToolCallArgs CreateToolCallArgs(string toolCallId, string delta)
+    {
+        return new ToolCallArgs
+        {
+            ToolCallId = toolCallId,
+            Delta = delta
+        };
+    }
+
+    /// <summary>
+    /// Creates a <see cref="ToolCallResult"/> event representing the output of a tool execution.
+    /// </summary>
+    protected static ToolCallResult CreateToolCallResult(string toolCallId, string content, string? role = null)
+    {
+        return new ToolCallResult
+        {
+            MessageId = Guid.NewGuid().ToString("N"),
+            ToolCallId = toolCallId,
+            Content = content,
+            Role = role
         };
     }
 

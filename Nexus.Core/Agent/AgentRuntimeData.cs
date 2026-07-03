@@ -18,7 +18,6 @@ public class AgentRuntimeData
 
     private readonly List<IMessage> _messages = new();
     private readonly List<IMessage> _newMessages = new();
-    private readonly List<(string Id, string Name, string Arguments)> _newToolCalls = new();
     private readonly List<(string Id, string Name, string Arguments)> _toolCallsInThisIteration = new();
 
     // ── Read-only data access ──
@@ -44,16 +43,6 @@ public class AgentRuntimeData
     /// Builder for the currently streaming reasoning content segment.
     /// </summary>
     public MessageBuilder ReasoningMessage { get; } = new();
-
-    /// <summary>
-    /// Whether there are pending tool calls not yet transferred to the current iteration.
-    /// </summary>
-    public bool HasPendingToolCalls => _newToolCalls.Count > 0;
-
-    /// <summary>
-    /// Number of pending tool calls not yet finalized.
-    /// </summary>
-    public int PendingToolCallCount => _newToolCalls.Count;
 
     /// <summary>
     /// Tool calls that have been fully collected for the current iteration.
@@ -89,6 +78,8 @@ public class AgentRuntimeData
 
     // ── Message operations ──
 
+    public bool HasToolCallsInThisIteration => _toolCallsInThisIteration.Count > 0;
+    
     /// <summary>
     /// Adds a range of messages to both the working list and the new-message tracking list.
     /// </summary>
@@ -124,44 +115,44 @@ public class AgentRuntimeData
 
     /// <summary>
     /// Registers a completed tool call from the stream.
-    /// The call is stored in a pending list and will be transferred to
-    /// <see cref="ToolCallsInThisIteration"/> when content is flushed or
-    /// when <see cref="FinalizePendingToolCalls"/> is called.
     /// </summary>
     public void RegisterToolCall(string toolCallId, string functionName, string arguments)
     {
-        _newToolCalls.Add((toolCallId, functionName, arguments));
+        _toolCallsInThisIteration.Add((toolCallId, functionName, arguments));
+        
+        var message = new AssistantMessage
+        {
+            ToolCalls = [new LlmToolCall
+            {
+                Id = toolCallId,
+                FunctionName = functionName,
+                FunctionArguments = arguments
+            }]
+        };
+        AddMessage(message);
     }
 
     // ── Flush operations (data only, no events) ──
 
     /// <summary>
-    /// Flushes buffered text content and pending tool calls into an <see cref="AssistantTextMessage"/>.
+    /// Flushes buffered text content into an <see cref="AssistantTextMessage"/>.
     /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
-    /// Returns the created message, or null if there is nothing to flush.
     /// </summary>
-    public void FlushContentMessage()
+    public string? FlushContentMessage()
     {
-        if (!TextMessage.HasContent || TextMessage.MessageId == null) return;
-
-        var message = new AssistantTextMessage
+        var msgId = TextMessage.MessageId;
+        if (TextMessage is { HasContent: true, MessageId: not null })
         {
-            Id = TextMessage.MessageId,
-            Content = TextMessage.Content,
-            ToolCalls = _newToolCalls.Select(tc => new LlmToolCall
+            var message = new AssistantTextMessage
             {
-                Id = tc.Id,
-                FunctionName = tc.Name,
-                FunctionArguments = tc.Arguments
-            }).ToList()
-        };
+                Id = TextMessage.MessageId,
+                Content = TextMessage.Content
+            };
 
-        AddMessage(message);
+            AddMessage(message);
+        }
         TextMessage.Reset();
-
-        // Transfer pending tool calls to the current iteration
-        _toolCallsInThisIteration.AddRange(_newToolCalls);
-        _newToolCalls.Clear();
+        return msgId;
     }
 
     /// <summary>
@@ -169,8 +160,9 @@ public class AgentRuntimeData
     /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
     /// Returns the created message, or null if there is nothing to flush.
     /// </summary>
-    public void FlushReasoningMessage()
+    public string? FlushReasoningMessage()
     {
+        var msgId = ReasoningMessage.MessageId;
         if (ReasoningMessage is { HasContent: true, MessageId: not null })
         {
             var message = new ReasoningMessage
@@ -182,19 +174,7 @@ public class AgentRuntimeData
             AddMessage(message);
         }
         ReasoningMessage.Reset();
-    }
-
-    /// <summary>
-    /// Moves any remaining pending tool calls to <see cref="ToolCallsInThisIteration"/>.
-    /// Handles the case where tool calls arrived without accompanying text content.
-    /// </summary>
-    public void FinalizePendingToolCalls()
-    {
-        if (_newToolCalls.Count > 0)
-        {
-            _toolCallsInThisIteration.AddRange(_newToolCalls);
-            _newToolCalls.Clear();
-        }
+        return msgId;
     }
 
     // ── Iteration management ──
@@ -231,7 +211,6 @@ public class AgentRuntimeData
     {
         TextMessage.Reset();
         ReasoningMessage.Reset();
-        _newToolCalls.Clear();
         _toolCallsInThisIteration.Clear();
     }
 

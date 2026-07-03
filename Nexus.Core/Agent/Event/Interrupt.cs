@@ -40,7 +40,7 @@ public class Interrupt
 public class RunOutcome
 {
     /// <summary>
-    /// The type of outcome: "success" or "interrupt".
+    /// The type of outcome: "success" or "interrupt" or "maxIterations"
     /// </summary>
     public string Type { get; init; } = "success";
 

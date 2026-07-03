@@ -85,83 +85,39 @@ public class ReActAgent<T> : AgentBase<T>
                 switch (streamEvent)
                 {
                     case ReasoningDeltaEvent reasoningEvent:
-                        // If there's pending text content, flush it first (reasoning starts a new segment)
-                        foreach (var evt in FlushTextContent(runtime))
-                        {
-                            yield return evt;
-                        }
-
-                        var reasoningStart = BeginReasoningMessage(runtime);
-                        if (reasoningStart != null) yield return reasoningStart;
-
-                        Logger.LogReasoningDelta("ReActAgent", reasoningEvent.ReasoningDelta, reasoningEvent.ReasoningDelta.Length);
-                        yield return AppendReasoningDelta(runtime, reasoningEvent.ReasoningDelta);
+                        foreach (var e in HandleReasoningDeltaEvent(reasoningEvent, runtime))
+                            yield return e;
                         break;
 
                     case TextDeltaEvent textEvent:
-                        // If there's pending reasoning content, flush it first (text starts a new segment)
-                        foreach (var evt in FlushReasoningContent(runtime))
-                        {
-                            yield return evt;
-                        }
-
-                        var textStart = BeginTextMessage(runtime);
-                        if (textStart != null) yield return textStart;
-                        Logger.LogTextDelta("ReActAgent", textEvent.ContentDelta, textEvent.ContentDelta.Length);
-                        yield return AppendTextDelta(runtime, textEvent.ContentDelta);
+                        foreach (var e in HandleTextDeltaEvent(textEvent, runtime))
+                            yield return e;
                         break;
 
                     case ToolCallStartedEvent tcStarted:
-                        Logger.LogToolCallStarted("ReActAgent", tcStarted.ToolCallId, tcStarted.FunctionName);
-                        yield return new ToolCallStart
-                        {
-                            ToolCallId = tcStarted.ToolCallId,
-                            ToolCallName = tcStarted.FunctionName
-                        };
+                        foreach (var e in HandleToolCallStartedEvent(tcStarted))
+                            yield return e;
                         break;
 
                     case ToolCallArgumentsEvent tcArgs:
-                        Logger.LogToolCallArguments("ReActAgent", tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
-                        yield return new ToolCallArgs
-                        {
-                            ToolCallId = tcArgs.ToolCallId,
-                            Delta = tcArgs.ArgumentsDelta
-                        };
+                        foreach (var e in HandleToolCallArgumentsEvent(tcArgs))
+                            yield return e;
                         break;
 
                     case ToolCallFinishedEvent tcFinished:
-                        Logger.LogToolCallFinished("ReActAgent", tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
-                        yield return AddToolCall(
-                            runtime,
-                            tcFinished.ToolCallId,
-                            tcFinished.FunctionName,
-                            tcFinished.Arguments);
+                        foreach (var e in HandleToolCallFinishedEvent(tcFinished, runtime))
+                            yield return e;
                         break;
 
                     case StreamCompletedEvent completed:
-                        Logger.LogStreamCompleted("ReActAgent", completed.FinishReason, completed.Usage);
-                        runtime.TrackUsage(completed.Usage);
-
-                        // Flush any remaining text content
-                        foreach (var evt in FlushTextContent(runtime))
-                        {
-                            yield return evt;
-                        }
-
-                        // Flush any remaining reasoning content
-                        foreach (var evt in FlushReasoningContent(runtime))
-                        {
-                            yield return evt;
-                        }
+                        foreach (var e in HandleStreamCompletedEvent(completed, runtime))
+                            yield return e;
                         break;
                 }
             }
 
-            // Move any remaining tool calls that arrived without accompanying text content
-            runtime.FinalizePendingToolCalls();
-
-            var hasToolCalls = runtime.ToolCallsInThisIteration.Count > 0;
-            // Persist after assistant message
+            var hasToolCalls = runtime.HasToolCallsInThisIteration;
+            // Persist after stream completion, before tool execution, to ensure all messages are saved
             await PersistMessagesAsync(threadId, runtime, cancellationToken);
 
             if (!hasToolCalls)
@@ -183,48 +139,8 @@ public class ReActAgent<T> : AgentBase<T>
                 yield break;
             }
 
-            foreach (var (toolCallId, funcName, funcArgs) in runtime.ToolCallsInThisIteration)
-            {
-                var tool = Tools.Get(funcName);
-                ToolResult result;
-
-                if (tool != null)
-                {
-                    try
-                    {
-                        Logger.LogAgentEvent("ReActAgent", "ToolExecution", $"tool={funcName}, toolCallId={toolCallId}");
-                        result = await tool.ExecuteAsync(funcArgs, cancellationToken);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogInfo("ReActAgent", $"Tool execution error for '{funcName}': {ex.Message}");
-                        result = ToolResult.FromError($"Tool execution error: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    Logger.LogInfo("ReActAgent", $"Unknown tool: '{funcName}'");
-                    result = ToolResult.FromError($"Unknown tool: '{funcName}'");
-                }
-
-                runtime.AddMessage(new ToolTextMessage
-                {
-                    ToolCallId = toolCallId,
-                    Content = result.Content ?? result.ErrorMessage ?? ""
-                });
-
-                // Persist after each tool result
-                await PersistMessagesAsync(threadId, runtime, cancellationToken);
-
-                Logger.LogAgentEvent("ReActAgent", "ToolCallResult", $"toolCallId={toolCallId}, resultLength={(result.Content ?? result.ErrorMessage ?? "").Length}");
-                yield return new ToolCallResult
-                {
-                    MessageId = Guid.NewGuid().ToString("N"),
-                    ToolCallId = toolCallId,
-                    Content = result.Content ?? result.ErrorMessage ?? "",
-                    Role = "tool"
-                };
-            }
+            await foreach (var e in ExecuteToolCallsAsync(threadId, runtime, cancellationToken))
+                yield return e;
 
             Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, toolCalls={runtime.ToolCallsInThisIteration.Count}");
             yield return CreateStepFinished(runtime.Iteration);
@@ -233,8 +149,135 @@ public class ReActAgent<T> : AgentBase<T>
 
         // Fallback: max iterations reached without a final answer
         Logger.LogAgentEvent("ReActAgent", "RunFinished", "maxIterations — no final answer");
-        yield return CreateRunFinished("success");
+        yield return CreateRunFinished("maxIterations");
 
         await PersistMessagesAsync(threadId, runtime, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<IEvent> ExecuteToolCallsAsync(
+        string threadId,
+        AgentRuntimeData runtime,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        foreach (var (toolCallId, funcName, funcArgs) in runtime.ToolCallsInThisIteration)
+        {
+            var tool = Tools.Get(funcName);
+            ToolResult result;
+
+            if (tool != null)
+            {
+                try
+                {
+                    Logger.LogAgentEvent("ReActAgent", "ToolExecution", $"tool={funcName}, toolCallId={toolCallId}");
+                    result = await tool.ExecuteAsync(funcArgs, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogInfo("ReActAgent", $"Tool execution error for '{funcName}': {ex.Message}");
+                    result = ToolResult.FromError($"Tool execution error: {ex.Message}");
+                }
+            }
+            else
+            {
+                Logger.LogInfo("ReActAgent", $"Unknown tool: '{funcName}'");
+                result = ToolResult.FromError($"Unknown tool: '{funcName}'");
+            }
+
+            runtime.AddMessage(new ToolTextMessage
+            {
+                ToolCallId = toolCallId,
+                IsSuccess = result.Success,
+                Content = result.Content ?? "",
+                Error = result.ErrorMessage
+            });
+
+            // Persist after each tool result
+            await PersistMessagesAsync(threadId, runtime, cancellationToken);
+
+            Logger.LogAgentEvent("ReActAgent", "ToolCallResult", $"toolCallId={toolCallId}, resultLength={(result.Content ?? result.ErrorMessage ?? "").Length}");
+            yield return CreateToolCallResult(toolCallId, result.Content ?? result.ErrorMessage ?? "", "tool");
+        }
+    }
+
+    private IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, AgentRuntimeData runtime)
+    {
+        // If there's pending text content, flush it first (reasoning starts a new segment)
+        var oldContentMsgId = runtime.FlushContentMessage();
+        if (oldContentMsgId != null)
+        {
+            yield return CreateTextMessageEnd(oldContentMsgId);
+        }
+
+        if (!runtime.ReasoningMessage.Ready)
+        {
+            var reasoningMsgId = runtime.ReasoningMessage.StartNew();
+            yield return CreateReasoningMessageStart(reasoningMsgId);
+        }
+
+        Logger.LogReasoningDelta("ReActAgent", reasoningEvent.ReasoningDelta, reasoningEvent.ReasoningDelta.Length);
+        runtime.ReasoningMessage.Append(reasoningEvent.ReasoningDelta);
+        yield return CreateReasoningMessageChunk(
+            runtime.ReasoningMessage.MessageId!,
+            reasoningEvent.ReasoningDelta);
+    }
+
+    private IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, AgentRuntimeData runtime)
+    {
+        // If there's pending reasoning content, flush it first (text starts a new segment)
+        var oldReasoningMsgId = runtime.FlushReasoningMessage();
+        if (oldReasoningMsgId != null)
+        {
+            yield return CreateReasoningMessageEnd(oldReasoningMsgId);
+        }
+
+        if (!runtime.TextMessage.Ready)
+        {
+            var textMsgId = runtime.TextMessage.StartNew();
+            yield return CreateTextMessageStart(textMsgId);
+        }
+        Logger.LogTextDelta("ReActAgent", textEvent.ContentDelta, textEvent.ContentDelta.Length);
+        runtime.TextMessage.Append(textEvent.ContentDelta);
+        yield return CreateTextMessageChunk(
+            runtime.TextMessage.MessageId!,
+            textEvent.ContentDelta);
+    }
+
+    private IEnumerable<IEvent> HandleToolCallStartedEvent(ToolCallStartedEvent tcStarted)
+    {
+        Logger.LogToolCallStarted("ReActAgent", tcStarted.ToolCallId, tcStarted.FunctionName);
+        yield return CreateToolCallStart(tcStarted.ToolCallId, tcStarted.FunctionName);
+    }
+
+    private IEnumerable<IEvent> HandleToolCallArgumentsEvent(ToolCallArgumentsEvent tcArgs)
+    {
+        Logger.LogToolCallArguments("ReActAgent", tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
+        yield return CreateToolCallArgs(tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
+    }
+
+    private IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, AgentRuntimeData runtime)
+    {
+        Logger.LogToolCallFinished("ReActAgent", tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
+        runtime.RegisterToolCall(tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
+        yield return CreateToolCallEnd(tcFinished.ToolCallId);
+    }
+
+    private IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, AgentRuntimeData runtime)
+    {
+        Logger.LogStreamCompleted("ReActAgent", completed.FinishReason, completed.Usage);
+        runtime.TrackUsage(completed.Usage);
+
+        // Flush any remaining text content
+        var flushContentMessage = runtime.FlushContentMessage();
+        if (flushContentMessage != null)
+        {
+            yield return CreateTextMessageEnd(flushContentMessage);
+        }
+
+        // Flush any remaining reasoning content
+        var flushReasoningMessage = runtime.FlushReasoningMessage();
+        if (flushReasoningMessage != null)
+        {
+            yield return CreateReasoningMessageEnd(flushReasoningMessage);
+        }
     }
 }

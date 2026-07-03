@@ -36,6 +36,7 @@ public class MessageBuilder
     public string StartNew()
     {
         MessageId = Guid.NewGuid().ToString("N");
+        _builder.Clear();
         return MessageId;
     }
 
