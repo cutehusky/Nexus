@@ -97,7 +97,7 @@ public record LlmUsage
             }
         }
 
-        return this with
+        return new LlmUsage
         {
             Requests = Requests + (other.Requests > 0 ? other.Requests : 1),
             ToolCalls = ToolCalls + other.ToolCalls,
