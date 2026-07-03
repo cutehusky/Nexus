@@ -29,7 +29,7 @@ public partial class ReActAgent<T>
                 try
                 {
                     Logger.LogAgentEvent("ReActAgent", "ToolExecution", $"tool={funcName}, toolCallId={toolCallId}");
-                    result = await tool.ExecuteAsync(funcArgs, cancellationToken);
+                    result = await tool.ExecuteAsync(funcArgs, runtime, cancellationToken);
                 }
                 catch (Exception ex)
                 {
