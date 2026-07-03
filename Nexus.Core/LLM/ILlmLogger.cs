@@ -9,6 +9,8 @@ public interface ILlmLogger
 {
     /// <summary>Logs a generic informational message.</summary>
     void LogInfo(string category, string message);
+    
+    void LogWarning(string category, string message);
 
     /// <summary>Logs a reasoning/thinking content chunk from the LLM stream.</summary>
     void LogReasoningDelta(string category, string delta, int length);
@@ -45,6 +47,8 @@ public sealed class NullLlmLogger : ILlmLogger
 
     /// <inheritdoc />
     public void LogInfo(string category, string message) { }
+
+    public void LogWarning(string category, string message) { }
 
     /// <inheritdoc />
     public void LogReasoningDelta(string category, string delta, int length) { }

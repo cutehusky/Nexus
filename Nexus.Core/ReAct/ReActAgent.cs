@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
-using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
 using Nexus.Core.Tools;
 
@@ -21,13 +21,21 @@ namespace Nexus.Core.ReAct;
 /// 4. <b>Repeat</b>: Continues the loop until a final answer is produced or the maximum
 ///    number of iterations is reached.
 ///
-/// Messages are persisted after each assistant response and each tool result,
-/// ensuring conversation history survives crashes.
+/// Messages and state are persisted after each assistant response and each tool result,
+/// ensuring conversation history and interrupt state survive crashes.
+///
+/// <para><b>Interrupt Support:</b></para>
+/// <para>
+/// When a tool returns a <see cref="ToolResult"/> with <see cref="ToolResult.Interrupt"/> set,
+/// the agent pauses execution by emitting <see cref="RunFinished{T}"/> with outcome type "interrupt".
+/// The client should resolve the interrupt and start a new run via
+/// <see cref="AgentRunInput.ResolvedInterrupts"/> to resume the agent loop.
+/// </para>
 /// </summary>
 /// <typeparam name="T">The structured JSON output type for the agent's final result.
 /// When <c>T</c> is <see cref="string"/>, the LLM's final text answer is used directly.
 /// For other types, the final answer is expected to be JSON and is deserialized into <c>T</c>.</typeparam>
-public class ReActAgent<T> : AgentBase<T>
+public partial class ReActAgent<T> : AgentBase<T>
 {
     private readonly ReActConfig _config;
 
@@ -47,6 +55,7 @@ public class ReActAgent<T> : AgentBase<T>
             name,
             config.Logger,
             config.ConversationStore ?? throw new ArgumentNullException(nameof(config)),
+            config.StateStorage,
             config.Tools,
             config.ModelConfig,
             config.IncludeSystemPromptEachRequest)
@@ -62,14 +71,31 @@ public class ReActAgent<T> : AgentBase<T>
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Logger.LogInfo("ReActAgent", $"StreamAsync starting — threadId={threadId}, runId={input.RunId}");
-        await LoadMessagesAsync(threadId, input, runtime, cancellationToken);
-        
-        runtime.AddNewMessages(input.InputMessages);
-        await PersistMessagesAsync(threadId, runtime, cancellationToken);
+        await LoadContextAsync(threadId, input, runtime, cancellationToken);
         
         // Emit RunStarted at the beginning
         Logger.LogAgentEvent("ReActAgent", "RunStarted", $"threadId={threadId}, runId={input.RunId}");
         yield return CreateRunStarted(threadId, input);
+        
+        // ── Resume from interrupt ──
+        // If there are pending interrupts from a previous run, the client MUST provide
+        // resolved interrupts to resume. A new run without resume data or with invalid
+        // resume data is an error.
+        var hasResumeError = false;
+        foreach (var e in HandleResumeInterrupts(input, runtime))
+        {
+            if (e is RunError)
+                hasResumeError = true;
+            yield return e;
+            if (hasResumeError)
+                yield break;
+        }
+        if (hasResumeError)
+            yield break;
+        runtime.AddNewMessages(input.InputMessages);
+        
+        // Persist after loading context and applying resolved interrupts, before the first LLM call
+        await PersistContextAsync(threadId, runtime, cancellationToken);
 
         runtime.MaxIterations = _config.MaxIterations;
         while (runtime.TryAdvanceIteration())
@@ -79,7 +105,7 @@ public class ReActAgent<T> : AgentBase<T>
             Logger.LogAgentEvent("ReActAgent", "StepStarted", $"iteration={runtime.Iteration}");
             yield return CreateStepStarted(runtime.Iteration);
 
-            var llmRequest = BuildLlmRequest(runtime.Messages, runtime.Iteration == 0);
+            var llmRequest = BuildLlmRequest(runtime.Messages, runtime.Iteration == 0 && input.ResolvedInterrupts is not { Count: > 0 });
 
             await foreach (var streamEvent in _config.LlmProvider.StreamAsync(llmRequest, cancellationToken))
             {
@@ -121,22 +147,22 @@ public class ReActAgent<T> : AgentBase<T>
 
             var hasToolCalls = runtime.HasToolCallsInThisIteration;
             // Persist after stream completion, before tool execution, to ensure all messages are saved
-            await PersistMessagesAsync(threadId, runtime, cancellationToken);
+            await PersistContextAsync(threadId, runtime, cancellationToken);
 
             if (!hasToolCalls)
             {
                 Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, finalText=true");
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
 
-                Logger.LogAgentEvent("ReActAgent", "RunFinished", "success — final answer produced");
-
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))
                 {
+                    Logger.LogAgentEvent("ReActAgent", "RunFinished", $"final result parsed successfully, type={typeof(T).Name}");
                     yield return CreateRunFinished("success", result, runtime.TotalUsage);
                 }
                 else
                 {
+                    Logger.LogAgentEvent("ReActAgent", "RunError", "parse_error — cannot parse final result");
                     yield return CreateRunError("Cannot parse final result from assistant messages.", code: "parse_error", usage: runtime.TotalUsage);
                 }
                 yield break;
@@ -145,137 +171,46 @@ public class ReActAgent<T> : AgentBase<T>
             await foreach (var e in ExecuteToolCallsAsync(threadId, runtime, cancellationToken))
                 yield return e;
 
+            // ── Check for interrupt after tool execution ──
+            if (runtime.StateSnapshot.PendingInterrupts is { Count: > 0 })
+            {
+                Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, interrupted=true");
+                yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
+
+                // Emit state and messages snapshots before RunFinished so that
+                // clients can rebuild their UI state without querying storage.
+                yield return new StateSnapshot
+                {
+                    Snapshot = new Dictionary<string, object>
+                    {
+                        ["iteration"] = runtime.Iteration,
+                        ["pendingInterrupts"] = runtime.StateSnapshot.PendingInterrupts,
+                        ["runId"] = runtime.RunId ?? "",
+                        ["threadId"] = runtime.ThreadId ?? ""
+                    }
+                };
+                
+                yield return new MessagesSnapshot
+                {
+                    Messages = runtime.Messages
+                };
+
+                Logger.LogAgentEvent("ReActAgent", "RunFinished",  $"iteration={runtime.Iteration}, interrupted=true, pendingInterrupts={runtime.StateSnapshot.PendingInterrupts.Count}");
+
+                yield return CreateRunFinished(
+                    "interrupt",
+                    default,
+                    runtime.TotalUsage,
+                    runtime.StateSnapshot.PendingInterrupts);
+                yield break;
+            }
+
             Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, toolCalls={runtime.ToolCallsInThisIteration.Count}");
             yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
         }
 
         // Fallback: max iterations reached without a final answer
-        Logger.LogAgentEvent("ReActAgent", "RunFinished", "maxIterations — no final answer");
+        Logger.LogAgentEvent("ReActAgent", "RunError", "maxIterations — no final answer");
         yield return CreateRunError("Maximum iterations reached without producing a final answer.", code: "max_iterations", usage: runtime.TotalUsage);
-    }
-
-    private async IAsyncEnumerable<IEvent> ExecuteToolCallsAsync(
-        string threadId,
-        AgentRuntimeData runtime,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        foreach (var (toolCallId, funcName, funcArgs) in runtime.ToolCallsInThisIteration)
-        {
-            var tool = Tools.Get(funcName);
-            ToolResult result;
-
-            if (tool != null)
-            {
-                try
-                {
-                    Logger.LogAgentEvent("ReActAgent", "ToolExecution", $"tool={funcName}, toolCallId={toolCallId}");
-                    result = await tool.ExecuteAsync(funcArgs, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogInfo("ReActAgent", $"Tool execution error for '{funcName}': {ex.Message}");
-                    result = ToolResult.FromError($"Tool execution error: {ex.Message}");
-                }
-            }
-            else
-            {
-                Logger.LogInfo("ReActAgent", $"Unknown tool: '{funcName}'");
-                result = ToolResult.FromError($"Unknown tool: '{funcName}'");
-            }
-
-            runtime.AddNewMessage(new ToolTextMessage
-            {
-                ToolCallId = toolCallId,
-                IsSuccess = result.Success,
-                Content = result.Content ?? "",
-                Error = result.ErrorMessage
-            });
-
-            // Persist after each tool result
-            await PersistMessagesAsync(threadId, runtime, cancellationToken);
-
-            Logger.LogAgentEvent("ReActAgent", "ToolCallResult", $"toolCallId={toolCallId}, resultLength={(result.Content ?? result.ErrorMessage ?? "").Length}");
-            yield return CreateToolCallResult(toolCallId, result.Content ?? result.ErrorMessage ?? "", "tool");
-        }
-    }
-
-    private IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, AgentRuntimeData runtime)
-    {
-        // If there's pending text content, flush it first (reasoning starts a new segment)
-        var flushedContentMessageId = runtime.FlushContentMessage();
-        if (flushedContentMessageId != null)
-        {
-            yield return CreateTextMessageEnd(flushedContentMessageId);
-        }
-
-        if (runtime.AcquireNewTextMessageBuilder(out var currentMsgId))
-        {
-            yield return CreateReasoningMessageStart(currentMsgId);
-        }
-
-        Logger.LogReasoningDelta("ReActAgent", reasoningEvent.ReasoningDelta, reasoningEvent.ReasoningDelta.Length);
-        runtime.AppendReasoningDelta(reasoningEvent.ReasoningDelta);
-        yield return CreateReasoningMessageChunk(
-            currentMsgId,
-            reasoningEvent.ReasoningDelta);
-    }
-
-    private IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, AgentRuntimeData runtime)
-    {
-        // If there's pending reasoning content, flush it first (text starts a new segment)
-        var flushedReasoningMessageId = runtime.FlushReasoningMessage();
-        if (flushedReasoningMessageId != null)
-        {
-            yield return CreateReasoningMessageEnd(flushedReasoningMessageId);
-        }
-
-        if (runtime.AcquireNewTextMessageBuilder(out var currentMsgId))
-        {
-            yield return CreateTextMessageStart(currentMsgId);
-        }
-        Logger.LogTextDelta("ReActAgent", textEvent.ContentDelta, textEvent.ContentDelta.Length);
-        runtime.AppendTextDelta(textEvent.ContentDelta);
-        yield return CreateTextMessageChunk(
-            currentMsgId,
-            textEvent.ContentDelta);
-    }
-
-    private IEnumerable<IEvent> HandleToolCallStartedEvent(ToolCallStartedEvent tcStarted)
-    {
-        Logger.LogToolCallStarted("ReActAgent", tcStarted.ToolCallId, tcStarted.FunctionName);
-        yield return CreateToolCallStart(tcStarted.ToolCallId, tcStarted.FunctionName);
-    }
-
-    private IEnumerable<IEvent> HandleToolCallArgumentsEvent(ToolCallArgumentsEvent tcArgs)
-    {
-        Logger.LogToolCallArguments("ReActAgent", tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
-        yield return CreateToolCallArgs(tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
-    }
-
-    private IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, AgentRuntimeData runtime)
-    {
-        Logger.LogToolCallFinished("ReActAgent", tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
-        runtime.RegisterToolCall(tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
-        yield return CreateToolCallEnd(tcFinished.ToolCallId);
-    }
-
-    private IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, AgentRuntimeData runtime)
-    {
-        Logger.LogStreamCompleted("ReActAgent", completed.FinishReason, completed.Usage);
-        runtime.TrackUsage(completed.Usage);
-
-        // Flush any remaining text content
-        var flushedContentMessageId = runtime.FlushContentMessage();
-        if (flushedContentMessageId != null)
-        {
-            yield return CreateTextMessageEnd(flushedContentMessageId);
-        }
-
-        // Flush any remaining reasoning content
-        var flushedReasoningMessageId = runtime.FlushReasoningMessage();
-        if (flushedReasoningMessageId != null)
-        {
-            yield return CreateReasoningMessageEnd(flushedReasoningMessageId);
-        }
     }
 }

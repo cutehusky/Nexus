@@ -29,6 +29,13 @@ public record ReActConfig : AgentConfig
     public IConversation ConversationStore { get; init; } = null!;
 
     /// <summary>
+    /// Optional state storage for persisting and retrieving agent state snapshots.
+    /// Used to store interrupt context across runs so that resolved interrupts
+    /// can be correlated during resume. If not set, a no-op implementation is used.
+    /// </summary>
+    public IStateStorage? StateStorage { get; init; }
+
+    /// <summary>
     /// Optional diagnostic logger for LLM and agent operations.
     /// When set, all streaming events, tool calls, and lifecycle events
     /// will be logged via this interface. Defaults to a no-op logger.

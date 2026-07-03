@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Nexus.Core.Agent.Context;
+using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
 
@@ -18,7 +20,7 @@ public class AgentRuntimeData
 
     private readonly List<IMessage> _messages = new();
     private readonly List<IMessage> _newMessages = new();
-    private readonly List<(string Id, string Name, string Arguments)> _toolCallsInThisIteration = new(); 
+    private readonly List<(string Id, string Name, string Arguments, string MessageId)> _toolCallsInThisIteration = new(); 
     private readonly MessageBuilder _textMessage = new(); 
     private readonly MessageBuilder _reasoningMessage = new();
     
@@ -40,7 +42,7 @@ public class AgentRuntimeData
     /// Tool calls that have been fully collected for the current iteration.
     /// These are ready to be executed after the LLM stream completes.
     /// </summary>
-    public IReadOnlyList<(string Id, string Name, string Arguments)> ToolCallsInThisIteration
+    public IReadOnlyList<(string Id, string Name, string Arguments, string MessageId)> ToolCallsInThisIteration
         => _toolCallsInThisIteration;
 
     /// <summary>
@@ -67,6 +69,14 @@ public class AgentRuntimeData
     /// The run ID for this execution.
     /// </summary>
     public string? RunId { get; set; }
+
+    /// <summary>
+    /// The state snapshot loaded at the start of the run.
+    /// Contains key-value state data and any pending interrupt info
+    /// from a previous interrupted run. Persisted via <see cref="IStateStorage"/>.
+    /// Guaranteed non-null; initialized with a fresh <see cref="AgentRunSnapshot"/> by default.
+    /// </summary>
+    public AgentRunSnapshot StateSnapshot { get; set; } = new AgentRunSnapshot();
 
     // ── Message operations ──
 
@@ -113,14 +123,20 @@ public class AgentRuntimeData
     // ── Tool call tracking ──
 
     /// <summary>
-    /// Registers a completed tool call from the stream.
+    /// Registers a completed tool call from the stream. Creates a new
+    /// <see cref="AssistantMessage"/> to hold the tool call and records
+    /// the message ID alongside the tool call tuple so that interrupt
+    /// creation can access <c>AssistantMessageId</c> without searching
+    /// the message list.
     /// </summary>
     public void RegisterToolCall(string toolCallId, string functionName, string arguments)
     {
-        _toolCallsInThisIteration.Add((toolCallId, functionName, arguments));
+        var messageId = Guid.NewGuid().ToString("N");
+        _toolCallsInThisIteration.Add((toolCallId, functionName, arguments, messageId));
         
         var message = new AssistantMessage
         {
+            Id = messageId,
             ToolCalls = [new LlmToolCall
             {
                 Id = toolCallId,

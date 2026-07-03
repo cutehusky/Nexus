@@ -333,6 +333,9 @@ internal sealed class ConsoleLlmLogger : ILlmLogger
     public void LogInfo(string category, string message)
         => Write(category, "INFO", message);
 
+    public void LogWarning(string category, string message)
+        => Write(category, "WARN", message);
+
     public void LogReasoningDelta(string category, string delta, int length)
     {
         var preview = length > 80 ? delta[..80] + "..." : delta;

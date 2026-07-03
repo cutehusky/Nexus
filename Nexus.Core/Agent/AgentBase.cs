@@ -17,9 +17,9 @@ namespace Nexus.Core.Agent;
 /// Provides shared utilities for:
 /// <list type="bullet">
 ///   <item><description><see cref="ExecuteAsync"/> wrapper that collects <see cref="RunFinished{T}"/> / <see cref="RunError"/></description></item>
-///   <item><description>Message list construction from conversation history</description></item>
+///   <item><description>Message list and state construction from conversation and state storage</description></item>
 ///   <item><description>LLM request building via <see cref="ModelConfig.ToLlmRequest"/></description></item>
-///   <item><description>Message persistence via <see cref="IConversation"/></description></item>
+///   <item><description>Context persistence via <see cref="IConversation"/> and <see cref="IStateStorage"/></description></item>
 ///   <item><description>Event factory helpers for lifecycle, text, reasoning, and tool call events</description></item>
 ///   <item><description>Stream flush helpers for text and reasoning content</description></item>
 ///   <item><description>JSON structural output deserialization via <see cref="TryGetOutput"/></description></item>
@@ -42,6 +42,9 @@ public abstract class AgentBase<T> : IAgent<T>
 
     /// <summary>Conversation store for persisting/retrieving message history.</summary>
     protected IConversation ConversationStore { get; }
+
+    /// <summary>State storage for persisting/retrieving agent state snapshots (including interrupt info).</summary>
+    protected IStateStorage StateStorage { get; }
 
     /// <summary>The collection of registered tools.</summary>
     protected ToolCollection Tools { get; }
@@ -73,7 +76,8 @@ public abstract class AgentBase<T> : IAgent<T>
         string name,
         ILlmLogger? logger,
         IConversation conversationStore,
-        ToolCollection tools,
+        IStateStorage? stateStorage,
+        ToolCollection? tools,
         ModelConfig? modelConfig,
         bool includeSystemPromptEachRequest)
     {
@@ -81,6 +85,7 @@ public abstract class AgentBase<T> : IAgent<T>
         Name = name ?? throw new ArgumentNullException(nameof(name));
         Logger = logger ?? NullLlmLogger.Instance;
         ConversationStore = conversationStore ?? throw new ArgumentNullException(nameof(conversationStore));
+        StateStorage = stateStorage ?? NullStateStorage.Instance;
         Tools = tools ?? new ToolCollection();
         ModelConfig = modelConfig;
         IncludeSystemPromptEachRequest = includeSystemPromptEachRequest;
@@ -101,6 +106,7 @@ public abstract class AgentBase<T> : IAgent<T>
             var output = default(T);
             string? errorMessage = null;
             var success = false;
+            RunOutcome? outcome = null;
 
             await foreach (var evt in StreamAsync(threadId, input, cancellationToken))
             {
@@ -110,7 +116,8 @@ public abstract class AgentBase<T> : IAgent<T>
                 {
                     case RunFinished<T> finished:
                     {
-                        success = finished.Outcome is null || finished.Outcome.Type == "success";
+                        outcome = finished.Outcome;
+                        success = outcome is null || outcome.Type == "success";
                         output = finished.Result;
                         break;
                     }
@@ -121,18 +128,20 @@ public abstract class AgentBase<T> : IAgent<T>
                 }
             }
 
-            if (!success && errorMessage == null)
+            if (!success && errorMessage == null && outcome?.Type != "interrupt")
             {
                 errorMessage = "Agent execution completed without a final result.";
             }
 
-            Logger.LogInfo(GetType().Name, $"ExecuteAsync completed — success={success}");
+            var outcomeDescription = outcome?.Type ?? "none";
+            Logger.LogInfo(GetType().Name, $"ExecuteAsync completed — success={success}, outcome={outcomeDescription}");
 
             return new AgentResult<T>
             {
-                Output = output,
+                Result = output,
                 Success = success,
-                ErrorMessage = errorMessage
+                ErrorMessage = errorMessage,
+                Outcome = outcome
             };
         }
         catch (OperationCanceledException)
@@ -183,18 +192,45 @@ public abstract class AgentBase<T> : IAgent<T>
         AgentRuntimeData runtime,
         CancellationToken cancellationToken);
 
-    // ── Message list building ──
+    // ── Context loading ──
 
     /// <summary>
-    /// Builds the working message list by combining conversation history with new input messages.
+    /// Loads context for the current run: conversation messages from <see cref="IConversation"/>
+    /// and state snapshot from <see cref="IStateStorage"/>. The state snapshot is stored
+    /// in <see cref="AgentRuntimeData.StateSnapshot"/> for access during the run.
     /// </summary>
-    protected async Task LoadMessagesAsync(
+    protected async Task LoadContextAsync(
         string threadId,
         AgentRunInput input,
         AgentRuntimeData runtime,
         CancellationToken cancellationToken)
     {
         runtime.SetMessages(await ConversationStore.GetMessagesAsync(threadId));
+        runtime.StateSnapshot = await StateStorage.GetOrCreateSnapshotAsync(threadId);
+    }
+
+    // ── Context persistence ──
+
+    /// <summary>
+    /// Persists both newly-added messages (via <see cref="IConversation"/>) and
+    /// the current state snapshot (via <see cref="IStateStorage"/>).
+    /// After a successful persist, the new-message tracking is cleared.
+    /// Failures are non-fatal (logged but not thrown).
+    /// </summary>
+    protected async Task PersistContextAsync(
+        string threadId,
+        AgentRuntimeData runtime,
+        CancellationToken cancellationToken)
+    {
+        // Persist new messages
+        if (runtime.NewMessages.Count > 0)
+        {
+            await ConversationStore.AddMessagesAsync(threadId, runtime.NewMessages);
+            runtime.ClearNewMessages();
+        }
+
+        // Persist state snapshot (includes any pending interrupt info)
+        await StateStorage.SaveSnapshotAsync(threadId, runtime.StateSnapshot);
     }
 
     // ── LLM request building ──
@@ -215,25 +251,6 @@ public abstract class AgentBase<T> : IAgent<T>
             messages,
             tools,
             systemPrompt);
-    }
-
-    // ── Message persistence ──
-
-    /// <summary>
-    /// Persists only the newly-added messages from <see cref="AgentRuntimeData.NewMessages"/>
-    /// to the conversation store. Clears the new-message tracking after success.
-    /// Failures are non-fatal (logged but not thrown).
-    /// </summary>
-    protected async Task PersistMessagesAsync(
-        string threadId,
-        AgentRuntimeData runtime,
-        CancellationToken cancellationToken)
-    {
-        if (runtime.NewMessages.Count == 0)
-            return;
-
-        await ConversationStore.AddMessagesAsync(threadId, runtime.NewMessages);
-        runtime.ClearNewMessages();
     }
 
     // ── JSON output deserialization ──
@@ -300,6 +317,27 @@ public abstract class AgentBase<T> : IAgent<T>
         return new RunFinished<T>
         {
             Outcome = new RunOutcome { Type = outcomeType },
+            Result = result,
+            TotalUsage = usage
+        };
+    }
+
+    /// <summary>
+    /// Creates a <see cref="RunFinished{T}"/> event with interrupt outcome.
+    /// </summary>
+    protected static RunFinished<T> CreateRunFinished(
+        string outcomeType,
+        T? result,
+        LlmUsage? usage,
+        IReadOnlyList<Interrupt> interrupts)
+    {
+        return new RunFinished<T>
+        {
+            Outcome = new RunOutcome
+            {
+                Type = outcomeType,
+                Interrupts = interrupts
+            },
             Result = result,
             TotalUsage = usage
         };
@@ -465,5 +503,29 @@ public abstract class AgentBase<T> : IAgent<T>
 
         result = default;
         return false;
+    }
+}
+
+/// <summary>
+/// A no-op implementation of <see cref="IStateStorage"/> used as default when
+/// no state storage is configured. All operations are no-ops.
+/// </summary>
+public class NullStateStorage : IStateStorage
+{
+    public static readonly NullStateStorage Instance = new();
+
+    public Task<AgentRunSnapshot> GetOrCreateSnapshotAsync(string threadId)
+    {
+        return Task.FromResult(new AgentRunSnapshot { ThreadId = threadId });
+    }
+
+    public Task<AgentRunSnapshot?> GetSnapshotAsync(string threadId)
+    {
+        return Task.FromResult<AgentRunSnapshot?>(null);
+    }
+
+    public Task SaveSnapshotAsync(string threadId, AgentRunSnapshot snapshot)
+    {
+        return Task.CompletedTask;
     }
 }
