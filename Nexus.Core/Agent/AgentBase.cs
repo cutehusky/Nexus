@@ -188,29 +188,13 @@ public abstract class AgentBase<T> : IAgent<T>
     /// <summary>
     /// Builds the working message list by combining conversation history with new input messages.
     /// </summary>
-    protected async Task<List<IMessage>> BuildMessageListAsync(
+    protected async Task LoadMessagesAsync(
         string threadId,
         AgentRunInput input,
+        AgentRuntimeData runtime,
         CancellationToken cancellationToken)
     {
-        var messages = new List<IMessage>();
-
-        try
-        {
-            var history = await ConversationStore.GetMessagesAsync(threadId);
-            messages.AddRange(history);
-        }
-        catch
-        {
-            // If conversation store fails, start fresh
-        }
-
-        foreach (var userMsg in input.InputMessages)
-        {
-            messages.Add(userMsg);
-        }
-
-        return messages;
+        runtime.SetMessages(await ConversationStore.GetMessagesAsync(threadId));
     }
 
     // ── LLM request building ──
@@ -248,15 +232,8 @@ public abstract class AgentBase<T> : IAgent<T>
         if (runtime.NewMessages.Count == 0)
             return;
 
-        try
-        {
-            await ConversationStore.AddMessagesAsync(threadId, runtime.NewMessages);
-            runtime.ClearNewMessages();
-        }
-        catch
-        {
-            // Persistence failures are non-fatal
-        }
+        await ConversationStore.AddMessagesAsync(threadId, runtime.NewMessages);
+        runtime.ClearNewMessages();
     }
 
     // ── JSON output deserialization ──
@@ -313,14 +290,18 @@ public abstract class AgentBase<T> : IAgent<T>
     }
 
     /// <summary>
-    /// Creates a <see cref="RunFinished{T}"/> event with the given outcome type, result, and optional error.
+    /// Creates a <see cref="RunFinished{T}"/> event with the given outcome type, result, and optional usage.
     /// </summary>
-    protected static RunFinished<T> CreateRunFinished(string outcomeType, T? result = default)
+    protected static RunFinished<T> CreateRunFinished(
+        string outcomeType, 
+        T? result = default,
+        LlmUsage? usage = null)
     {
         return new RunFinished<T>
         {
             Outcome = new RunOutcome { Type = outcomeType },
-            Result = result
+            Result = result,
+            TotalUsage = usage
         };
     }
 
@@ -337,26 +318,28 @@ public abstract class AgentBase<T> : IAgent<T>
     }
 
     /// <summary>
-    /// Creates a <see cref="StepFinished"/> event for the given iteration.
+    /// Creates a <see cref="StepFinished"/> event for the given iteration and optional usage.
     /// </summary>
-    protected static StepFinished CreateStepFinished(int iteration)
+    protected static StepFinished CreateStepFinished(int iteration, LlmUsage? usage = null)
     {
         return new StepFinished
         {
             StepName = $"iteration_{iteration}",
-            Metadata = new Dictionary<string, object> { { "iteration", iteration } }
+            Metadata = new Dictionary<string, object> { { "iteration", iteration } },
+            Usage = usage
         };
     }
 
     /// <summary>
-    /// Creates a <see cref="RunError"/> event with the given message and optional code.
+    /// Creates a <see cref="RunError"/> event with the given message, optional code, and optional usage.
     /// </summary>
-    protected static RunError CreateRunError(string message, string? code = null)
+    protected static RunError CreateRunError(string message, string? code = null, LlmUsage? usage = null)
     {
         return new RunError
         {
             Message = message,
-            Code = code
+            Code = code,
+            TotalUsage = usage
         };
     }
 

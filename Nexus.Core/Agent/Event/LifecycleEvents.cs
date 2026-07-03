@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Nexus.Core.LLM;
 
 namespace Nexus.Core.Agent.Event;
 
@@ -59,6 +60,11 @@ public class RunFinished<T> : EventBase
     public RunOutcome? Outcome { get; init; }
     
     public T? Result { get; init; }
+    
+    /// <summary>
+    /// Optional accumulated token usage across all LLM calls in this run.
+    /// </summary>
+    public LlmUsage? TotalUsage { get; init; }
 }
 
 /// <summary>
@@ -80,6 +86,11 @@ public class RunError : EventBase
     /// Optional error code for programmatic handling.
     /// </summary>
     public string? Code { get; init; }
+
+    /// <summary>
+    /// Optional accumulated token usage across all LLM calls in this run.
+    /// </summary>
+    public LlmUsage? TotalUsage { get; init; }
 }
 
 /// <summary>
@@ -116,4 +127,9 @@ public class StepFinished : EventBase
     /// Must match the stepName from the corresponding StepStarted event.
     /// </summary>
     public string StepName { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Optional accumulated token usage at the point of step completion.
+    /// </summary>
+    public LlmUsage? Usage { get; init; }
 }

@@ -18,8 +18,10 @@ public class AgentRuntimeData
 
     private readonly List<IMessage> _messages = new();
     private readonly List<IMessage> _newMessages = new();
-    private readonly List<(string Id, string Name, string Arguments)> _toolCallsInThisIteration = new();
-
+    private readonly List<(string Id, string Name, string Arguments)> _toolCallsInThisIteration = new(); 
+    private readonly MessageBuilder _textMessage = new(); 
+    private readonly MessageBuilder _reasoningMessage = new();
+    
     // ── Read-only data access ──
 
     /// <summary>
@@ -33,16 +35,6 @@ public class AgentRuntimeData
     /// Cleared after each persist call.
     /// </summary>
     public IReadOnlyList<IMessage> NewMessages => _newMessages;
-
-    /// <summary>
-    /// Builder for the currently streaming text content segment.
-    /// </summary>
-    public MessageBuilder TextMessage { get; } = new();
-
-    /// <summary>
-    /// Builder for the currently streaming reasoning content segment.
-    /// </summary>
-    public MessageBuilder ReasoningMessage { get; } = new();
 
     /// <summary>
     /// Tool calls that have been fully collected for the current iteration.
@@ -80,10 +72,17 @@ public class AgentRuntimeData
 
     public bool HasToolCallsInThisIteration => _toolCallsInThisIteration.Count > 0;
     
+    public void SetMessages(IEnumerable<IMessage> messages)
+    {
+        _messages.Clear();
+        _newMessages.Clear();
+        _messages.AddRange(messages);
+    }
+    
     /// <summary>
     /// Adds a range of messages to both the working list and the new-message tracking list.
     /// </summary>
-    public void AddMessages(IEnumerable<IMessage> messages)
+    public void AddNewMessages(IEnumerable<IMessage> messages)
     {
         foreach (var msg in messages)
         {
@@ -97,7 +96,7 @@ public class AgentRuntimeData
     /// Use this instead of directly adding to <see cref="Messages"/> so that
     /// delta persistence works correctly.
     /// </summary>
-    public void AddMessage(IMessage message)
+    public void AddNewMessage(IMessage message)
     {
         _messages.Add(message);
         _newMessages.Add(message);
@@ -129,10 +128,46 @@ public class AgentRuntimeData
                 FunctionArguments = arguments
             }]
         };
-        AddMessage(message);
+        AddNewMessage(message);
+    }
+    
+    public bool AcquireNewTextMessageBuilder(out string messageId)
+    {
+        if (!_textMessage.Ready)
+        {
+            messageId = _textMessage.StartNew();
+            return true;
+        }
+        messageId = _textMessage.MessageId!;
+        return false;
+    }
+    
+    public bool AcquireNewReasoningMessageBuilder(out string messageId)
+    {
+        if (!_reasoningMessage.Ready)
+        {
+            messageId = _reasoningMessage.StartNew();
+            return true;
+        }
+        messageId = _reasoningMessage.MessageId!;
+        return false;
+    }
+    
+    public void AppendTextDelta(string delta)
+    {
+        if (!_textMessage.Ready)
+            throw new InvalidOperationException("Cannot append text delta before starting a new message. Call AcquireNewTextMessageBuilder() first.");
+        _textMessage.Append(delta);
+    }
+    
+    public void AppendReasoningDelta(string delta)
+    {
+        if (!_reasoningMessage.Ready)
+            throw new InvalidOperationException("Cannot append reasoning delta before starting a new message. Call AcquireNewReasoningMessageBuilder() first.");
+        _reasoningMessage.Append(delta);
     }
 
-    // ── Flush operations (data only, no events) ──
+    // ── Flush operations ──
 
     /// <summary>
     /// Flushes buffered text content into an <see cref="AssistantTextMessage"/>.
@@ -140,40 +175,40 @@ public class AgentRuntimeData
     /// </summary>
     public string? FlushContentMessage()
     {
-        var msgId = TextMessage.MessageId;
-        if (TextMessage is { HasContent: true, MessageId: not null })
+        var msgId = _textMessage.MessageId;
+        if (_textMessage is { HasContent: true, MessageId: not null })
         {
             var message = new AssistantTextMessage
             {
-                Id = TextMessage.MessageId,
-                Content = TextMessage.Content
+                Id = _textMessage.MessageId,
+                Content = _textMessage.Content
             };
 
-            AddMessage(message);
+            AddNewMessage(message);
         }
-        TextMessage.Reset();
+        _textMessage.Reset();
         return msgId;
     }
 
     /// <summary>
-    /// Flushes buffered reasoning content into a <see cref="ReasoningMessage"/>.
+    /// Flushes buffered reasoning content into a <see cref="_reasoningMessage"/>.
     /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
     /// Returns the created message, or null if there is nothing to flush.
     /// </summary>
     public string? FlushReasoningMessage()
     {
-        var msgId = ReasoningMessage.MessageId;
-        if (ReasoningMessage is { HasContent: true, MessageId: not null })
+        var msgId = _reasoningMessage.MessageId;
+        if (_reasoningMessage is { HasContent: true, MessageId: not null })
         {
             var message = new ReasoningMessage
             {
-                Id = ReasoningMessage.MessageId,
-                Content = ReasoningMessage.Content
+                Id = _reasoningMessage.MessageId,
+                Content = _reasoningMessage.Content
             };
 
-            AddMessage(message);
+            AddNewMessage(message);
         }
-        ReasoningMessage.Reset();
+        _reasoningMessage.Reset();
         return msgId;
     }
 
@@ -192,25 +227,18 @@ public class AgentRuntimeData
 
         if (Iteration > 0)
             ResetIterationState();
-
+        
+        Iteration++;
         return true;
     }
-
-    /// <summary>
-    /// Called at the end of each iteration to advance the counter.
-    /// </summary>
-    public void EndIteration()
-    {
-        Iteration++;
-    }
-
+    
     /// <summary>
     /// Resets per-iteration state: clears builders, tool call lists, and message IDs.
     /// </summary>
     private void ResetIterationState()
     {
-        TextMessage.Reset();
-        ReasoningMessage.Reset();
+        _textMessage.Reset();
+        _reasoningMessage.Reset();
         _toolCallsInThisIteration.Clear();
     }
 

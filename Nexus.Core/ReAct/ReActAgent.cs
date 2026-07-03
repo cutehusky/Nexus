@@ -62,13 +62,16 @@ public class ReActAgent<T> : AgentBase<T>
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Logger.LogInfo("ReActAgent", $"StreamAsync starting — threadId={threadId}, runId={input.RunId}");
-        runtime.AddMessages(await BuildMessageListAsync(threadId, input, cancellationToken));
-        runtime.MaxIterations = _config.MaxIterations;
-
+        await LoadMessagesAsync(threadId, input, runtime, cancellationToken);
+        
+        runtime.AddNewMessages(input.InputMessages);
+        await PersistMessagesAsync(threadId, runtime, cancellationToken);
+        
         // Emit RunStarted at the beginning
         Logger.LogAgentEvent("ReActAgent", "RunStarted", $"threadId={threadId}, runId={input.RunId}");
         yield return CreateRunStarted(threadId, input);
 
+        runtime.MaxIterations = _config.MaxIterations;
         while (runtime.TryAdvanceIteration())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -123,18 +126,18 @@ public class ReActAgent<T> : AgentBase<T>
             if (!hasToolCalls)
             {
                 Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, finalText=true");
-                yield return CreateStepFinished(runtime.Iteration);
+                yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
 
                 Logger.LogAgentEvent("ReActAgent", "RunFinished", "success — final answer produced");
 
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))
                 {
-                    yield return CreateRunFinished("success", result);
+                    yield return CreateRunFinished("success", result, runtime.TotalUsage);
                 }
                 else
                 {
-                    yield return CreateRunFinished("success");
+                    yield return CreateRunError("Cannot parse final result from assistant messages.", code: "parse_error", usage: runtime.TotalUsage);
                 }
                 yield break;
             }
@@ -143,15 +146,12 @@ public class ReActAgent<T> : AgentBase<T>
                 yield return e;
 
             Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, toolCalls={runtime.ToolCallsInThisIteration.Count}");
-            yield return CreateStepFinished(runtime.Iteration);
-            runtime.EndIteration();
+            yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
         }
 
         // Fallback: max iterations reached without a final answer
         Logger.LogAgentEvent("ReActAgent", "RunFinished", "maxIterations — no final answer");
-        yield return CreateRunFinished("maxIterations");
-
-        await PersistMessagesAsync(threadId, runtime, cancellationToken);
+        yield return CreateRunError("Maximum iterations reached without producing a final answer.", code: "max_iterations", usage: runtime.TotalUsage);
     }
 
     private async IAsyncEnumerable<IEvent> ExecuteToolCallsAsync(
@@ -183,7 +183,7 @@ public class ReActAgent<T> : AgentBase<T>
                 result = ToolResult.FromError($"Unknown tool: '{funcName}'");
             }
 
-            runtime.AddMessage(new ToolTextMessage
+            runtime.AddNewMessage(new ToolTextMessage
             {
                 ToolCallId = toolCallId,
                 IsSuccess = result.Success,
@@ -202,43 +202,41 @@ public class ReActAgent<T> : AgentBase<T>
     private IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, AgentRuntimeData runtime)
     {
         // If there's pending text content, flush it first (reasoning starts a new segment)
-        var oldContentMsgId = runtime.FlushContentMessage();
-        if (oldContentMsgId != null)
+        var flushedContentMessageId = runtime.FlushContentMessage();
+        if (flushedContentMessageId != null)
         {
-            yield return CreateTextMessageEnd(oldContentMsgId);
+            yield return CreateTextMessageEnd(flushedContentMessageId);
         }
 
-        if (!runtime.ReasoningMessage.Ready)
+        if (runtime.AcquireNewTextMessageBuilder(out var currentMsgId))
         {
-            var reasoningMsgId = runtime.ReasoningMessage.StartNew();
-            yield return CreateReasoningMessageStart(reasoningMsgId);
+            yield return CreateReasoningMessageStart(currentMsgId);
         }
 
         Logger.LogReasoningDelta("ReActAgent", reasoningEvent.ReasoningDelta, reasoningEvent.ReasoningDelta.Length);
-        runtime.ReasoningMessage.Append(reasoningEvent.ReasoningDelta);
+        runtime.AppendReasoningDelta(reasoningEvent.ReasoningDelta);
         yield return CreateReasoningMessageChunk(
-            runtime.ReasoningMessage.MessageId!,
+            currentMsgId,
             reasoningEvent.ReasoningDelta);
     }
 
     private IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, AgentRuntimeData runtime)
     {
         // If there's pending reasoning content, flush it first (text starts a new segment)
-        var oldReasoningMsgId = runtime.FlushReasoningMessage();
-        if (oldReasoningMsgId != null)
+        var flushedReasoningMessageId = runtime.FlushReasoningMessage();
+        if (flushedReasoningMessageId != null)
         {
-            yield return CreateReasoningMessageEnd(oldReasoningMsgId);
+            yield return CreateReasoningMessageEnd(flushedReasoningMessageId);
         }
 
-        if (!runtime.TextMessage.Ready)
+        if (runtime.AcquireNewTextMessageBuilder(out var currentMsgId))
         {
-            var textMsgId = runtime.TextMessage.StartNew();
-            yield return CreateTextMessageStart(textMsgId);
+            yield return CreateTextMessageStart(currentMsgId);
         }
         Logger.LogTextDelta("ReActAgent", textEvent.ContentDelta, textEvent.ContentDelta.Length);
-        runtime.TextMessage.Append(textEvent.ContentDelta);
+        runtime.AppendTextDelta(textEvent.ContentDelta);
         yield return CreateTextMessageChunk(
-            runtime.TextMessage.MessageId!,
+            currentMsgId,
             textEvent.ContentDelta);
     }
 
@@ -267,17 +265,17 @@ public class ReActAgent<T> : AgentBase<T>
         runtime.TrackUsage(completed.Usage);
 
         // Flush any remaining text content
-        var flushContentMessage = runtime.FlushContentMessage();
-        if (flushContentMessage != null)
+        var flushedContentMessageId = runtime.FlushContentMessage();
+        if (flushedContentMessageId != null)
         {
-            yield return CreateTextMessageEnd(flushContentMessage);
+            yield return CreateTextMessageEnd(flushedContentMessageId);
         }
 
         // Flush any remaining reasoning content
-        var flushReasoningMessage = runtime.FlushReasoningMessage();
-        if (flushReasoningMessage != null)
+        var flushedReasoningMessageId = runtime.FlushReasoningMessage();
+        if (flushedReasoningMessageId != null)
         {
-            yield return CreateReasoningMessageEnd(flushReasoningMessage);
+            yield return CreateReasoningMessageEnd(flushedReasoningMessageId);
         }
     }
 }
