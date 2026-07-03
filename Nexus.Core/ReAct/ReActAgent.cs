@@ -59,10 +59,10 @@ public class ReActAgent<T> : AgentBase<T>
         string threadId,
         AgentRunInput input,
         AgentRuntimeData runtime,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Logger.LogInfo("ReActAgent", $"StreamAsync starting — threadId={threadId}, runId={input.RunId}");
-        runtime.Messages.AddRange(await BuildMessageListAsync(threadId, input, cancellationToken));
+        runtime.AddMessages(await BuildMessageListAsync(threadId, input, cancellationToken));
         runtime.MaxIterations = _config.MaxIterations;
 
         // Emit RunStarted at the beginning
@@ -86,29 +86,29 @@ public class ReActAgent<T> : AgentBase<T>
                 {
                     case ReasoningDeltaEvent reasoningEvent:
                         // If there's pending text content, flush it first (reasoning starts a new segment)
-                        foreach (var evt in runtime.FlushTextContent())
+                        foreach (var evt in FlushTextContent(runtime))
                         {
                             yield return evt;
                         }
 
-                        var reasoningStart = runtime.BeginReasoningMessage();
+                        var reasoningStart = BeginReasoningMessage(runtime);
                         if (reasoningStart != null) yield return reasoningStart;
 
                         Logger.LogReasoningDelta("ReActAgent", reasoningEvent.ReasoningDelta, reasoningEvent.ReasoningDelta.Length);
-                        yield return runtime.AppendReasoningDelta(reasoningEvent.ReasoningDelta);
+                        yield return AppendReasoningDelta(runtime, reasoningEvent.ReasoningDelta);
                         break;
 
                     case TextDeltaEvent textEvent:
                         // If there's pending reasoning content, flush it first (text starts a new segment)
-                        foreach (var evt in runtime.FlushReasoningContent())
+                        foreach (var evt in FlushReasoningContent(runtime))
                         {
                             yield return evt;
                         }
 
-                        var textStart = runtime.BeginTextMessage();
+                        var textStart = BeginTextMessage(runtime);
                         if (textStart != null) yield return textStart;
                         Logger.LogTextDelta("ReActAgent", textEvent.ContentDelta, textEvent.ContentDelta.Length);
-                        yield return runtime.AppendTextDelta(textEvent.ContentDelta);
+                        yield return AppendTextDelta(runtime, textEvent.ContentDelta);
                         break;
 
                     case ToolCallStartedEvent tcStarted:
@@ -131,7 +131,8 @@ public class ReActAgent<T> : AgentBase<T>
 
                     case ToolCallFinishedEvent tcFinished:
                         Logger.LogToolCallFinished("ReActAgent", tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
-                        yield return runtime.AddToolCall(
+                        yield return AddToolCall(
+                            runtime,
                             tcFinished.ToolCallId,
                             tcFinished.FunctionName,
                             tcFinished.Arguments);
@@ -142,13 +143,13 @@ public class ReActAgent<T> : AgentBase<T>
                         runtime.TrackUsage(completed.Usage);
 
                         // Flush any remaining text content
-                        foreach (var evt in runtime.FlushTextContent())
+                        foreach (var evt in FlushTextContent(runtime))
                         {
                             yield return evt;
                         }
 
                         // Flush any remaining reasoning content
-                        foreach (var evt in runtime.FlushReasoningContent())
+                        foreach (var evt in FlushReasoningContent(runtime))
                         {
                             yield return evt;
                         }
@@ -157,7 +158,7 @@ public class ReActAgent<T> : AgentBase<T>
             }
 
             // Move any remaining tool calls that arrived without accompanying text content
-            runtime.FinalizeToolCalls();
+            runtime.FinalizePendingToolCalls();
 
             var hasToolCalls = runtime.ToolCallsInThisIteration.Count > 0;
             // Persist after assistant message

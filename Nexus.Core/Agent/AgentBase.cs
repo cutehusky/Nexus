@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,10 +19,10 @@ namespace Nexus.Core.Agent;
 ///   <item><description><see cref="ExecuteAsync"/> wrapper that collects <see cref="RunFinished{T}"/> / <see cref="RunError"/></description></item>
 ///   <item><description>Message list construction from conversation history</description></item>
 ///   <item><description>LLM request building via <see cref="ModelConfig.ToLlmRequest"/></description></item>
-///   <item><description>Message persistence</description></item>
-///   <item><description>JSON structural output deserialization via <see cref="TryGetOutput"/></description></item>
-///   <item><description>Event factory helpers for lifecycle, text, and tool call events</description></item>
+///   <item><description>Message persistence via <see cref="IConversation"/></description></item>
+///   <item><description>Event factory helpers for lifecycle, text, reasoning, and tool call events</description></item>
 ///   <item><description>Stream flush helpers for text and reasoning content</description></item>
+///   <item><description>JSON structural output deserialization via <see cref="TryGetOutput"/></description></item>
 ///   <item><description>Token usage tracking</description></item>
 /// </list>
 /// </summary>
@@ -221,7 +219,7 @@ public abstract class AgentBase<T> : IAgent<T>
     /// Builds an <see cref="LlmRequest"/> from the current message list and configuration.
     /// Delegates model-level settings to <see cref="ModelConfig.ToLlmRequest"/>.
     /// </summary>
-    protected LlmRequest BuildLlmRequest(List<IMessage> messages, bool isFirstRequest)
+    protected LlmRequest BuildLlmRequest(IReadOnlyList<IMessage> messages, bool isFirstRequest)
     {
         var tools = Tools.Count > 0 ? Tools.ToToolDefinitions() : null;
         var systemPrompt = isFirstRequest || IncludeSystemPromptEachRequest
@@ -230,7 +228,7 @@ public abstract class AgentBase<T> : IAgent<T>
 
         var modelConfig = ModelConfig ?? new LLM.ModelConfig();
         return modelConfig.ToLlmRequest(
-            messages.AsReadOnly(),
+            messages,
             tools,
             systemPrompt);
     }
@@ -253,7 +251,7 @@ public abstract class AgentBase<T> : IAgent<T>
         try
         {
             await ConversationStore.AddMessagesAsync(threadId, runtime.NewMessages);
-            runtime.NewMessages.Clear();
+            runtime.ClearNewMessages();
         }
         catch
         {
@@ -299,7 +297,7 @@ public abstract class AgentBase<T> : IAgent<T>
         }
     }
 
-    // ── Event factory helpers ──
+    // ── Event factory helpers (Lifecycle) ──
 
     /// <summary>
     /// Creates a <see cref="RunStarted"/> event.
@@ -362,13 +360,128 @@ public abstract class AgentBase<T> : IAgent<T>
         };
     }
 
+    // ── Event factory helpers (Stream message lifecycle) ──
+
+    /// <summary>
+    /// Begins a reasoning message by assigning a new message ID via <see cref="MessageBuilder.StartNew"/>
+    /// and returning a <see cref="ReasoningMessageStart"/> event.
+    /// Returns null if a reasoning message is already active.
+    /// </summary>
+    protected ReasoningMessageStart? BeginReasoningMessage(AgentRuntimeData runtime)
+    {
+        if (runtime.ReasoningMessage.Ready)
+            return null;
+
+        var messageId = runtime.ReasoningMessage.StartNew();
+        return new ReasoningMessageStart
+        {
+            MessageId = messageId,
+        };
+    }
+
+    /// <summary>
+    /// Begins a text message by assigning a new message ID via <see cref="MessageBuilder.StartNew"/>
+    /// and returning a <see cref="TextMessageStart"/> event.
+    /// Returns null if a text message is already active.
+    /// </summary>
+    protected TextMessageStart? BeginTextMessage(AgentRuntimeData runtime)
+    {
+        if (runtime.TextMessage.Ready)
+            return null;
+
+        var messageId = runtime.TextMessage.StartNew();
+        return new TextMessageStart
+        {
+            MessageId = messageId,
+        };
+    }
+
+    /// <summary>
+    /// Appends a reasoning delta to the runtime's reasoning message builder and returns
+    /// the corresponding <see cref="ReasoningMessageChunk"/> event.
+    /// Requires a message to be started (call <see cref="BeginReasoningMessage"/> first).
+    /// </summary>
+    protected ReasoningMessageChunk AppendReasoningDelta(AgentRuntimeData runtime, string delta)
+    {
+        runtime.ReasoningMessage.Append(delta);
+        return new ReasoningMessageChunk
+        {
+            MessageId = runtime.ReasoningMessage.MessageId!,
+            Delta = delta
+        };
+    }
+
+    /// <summary>
+    /// Appends a text delta to the runtime's text message builder and returns
+    /// the corresponding <see cref="TextMessageChunk"/> event.
+    /// Requires a message to be started (call <see cref="BeginTextMessage"/> first).
+    /// </summary>
+    protected TextMessageChunk AppendTextDelta(AgentRuntimeData runtime, string delta)
+    {
+        runtime.TextMessage.Append(delta);
+        return new TextMessageChunk
+        {
+            MessageId = runtime.TextMessage.MessageId!,
+            Delta = delta
+        };
+    }
+
+    /// <summary>
+    /// Registers a completed tool call from the stream into the runtime data
+    /// and returns a <see cref="ToolCallEnd"/> event.
+    /// </summary>
+    protected ToolCallEnd AddToolCall(AgentRuntimeData runtime, string toolCallId, string functionName, string arguments)
+    {
+        runtime.RegisterToolCall(toolCallId, functionName, arguments);
+        return new ToolCallEnd
+        {
+            ToolCallId = toolCallId
+        };
+    }
+
+    // ── Stream flush helpers ──
+
+    /// <summary>
+    /// Flushes buffered text content from the runtime's <see cref="MessageBuilder"/>
+    /// into an <see cref="AssistantTextMessage"/> and yields a <see cref="TextMessageEnd"/> event.
+    /// </summary>
+    protected IEnumerable<IEvent> FlushTextContent(AgentRuntimeData runtime)
+    {
+        if (runtime.TextMessage.MessageId == null)
+            yield break;
+
+        var messageId = runtime.TextMessage.MessageId;
+        runtime.FlushContentMessage();
+        yield return new TextMessageEnd
+        {
+            MessageId = messageId,
+        };
+    }
+
+    /// <summary>
+    /// Flushes buffered reasoning content from the runtime's <see cref="MessageBuilder"/>
+    /// into a <see cref="ReasoningMessage"/> and yields a <see cref="ReasoningMessageEnd"/> event.
+    /// </summary>
+    protected IEnumerable<IEvent> FlushReasoningContent(AgentRuntimeData runtime)
+    {
+        if (runtime.ReasoningMessage.MessageId == null)
+            yield break;
+
+        var messageId = runtime.ReasoningMessage.MessageId;
+        runtime.FlushReasoningMessage();
+        yield return new ReasoningMessageEnd
+        {
+            MessageId = messageId,
+        };
+    }
+
     // ── Final result extraction ──
 
     /// <summary>
     /// Finds the last <see cref="AssistantTextMessage"/> in the message list
     /// and attempts to deserialize its content to <typeparamref name="T"/>.
     /// </summary>
-    protected static bool TryGetFinalResult(List<IMessage> messages, out T? result)
+    protected static bool TryGetFinalResult(IReadOnlyList<IMessage> messages, out T? result)
     {
         for (var i = messages.Count - 1; i >= 0; i--)
         {

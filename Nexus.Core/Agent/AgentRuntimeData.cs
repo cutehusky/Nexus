@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
 
@@ -10,60 +8,69 @@ namespace Nexus.Core.Agent;
 
 /// <summary>
 /// Holds mutable runtime state for a single agent execution.
-/// Encapsulates the message list, stream builders, tool call tracking,
-/// usage accumulation, and flush/finalize helpers.
+/// This class is a pure data store — it only stores data and provides
+/// data manipulation operations. It does NOT create or expose event objects.
+/// Event creation is the responsibility of <see cref="AgentBase{T}"/>.
 /// </summary>
 public class AgentRuntimeData
 {
+    // ── Private fields ──
+
+    private readonly List<IMessage> _messages = new();
+    private readonly List<IMessage> _newMessages = new();
+    private readonly List<(string Id, string Name, string Arguments)> _newToolCalls = new();
+    private readonly List<(string Id, string Name, string Arguments)> _toolCallsInThisIteration = new();
+
+    // ── Read-only data access ──
+
     /// <summary>
     /// The working message list built from conversation history + new input + assistant/tool responses.
     /// </summary>
-    public List<IMessage> Messages { get; } = new();
+    public IReadOnlyList<IMessage> Messages => _messages;
 
     /// <summary>
     /// Tracks only newly-added messages (not history/input).
-    /// Used by <see cref="PersistMessagesAsync"/> to persist only deltas.
+    /// Used by persistence logic to persist only deltas.
     /// Cleared after each persist call.
     /// </summary>
-    public List<IMessage> NewMessages { get; } = new();
+    public IReadOnlyList<IMessage> NewMessages => _newMessages;
 
     /// <summary>
-    /// Accumulates text content deltas from the current LLM stream segment.
+    /// Builder for the currently streaming text content segment.
     /// </summary>
-    public StringBuilder ContentBuilder { get; } = new();
+    public MessageBuilder TextMessage { get; } = new();
 
     /// <summary>
-    /// Accumulates reasoning/thinking content deltas from the current LLM stream segment.
+    /// Builder for the currently streaming reasoning content segment.
     /// </summary>
-    public StringBuilder ReasoningBuilder { get; } = new();
+    public MessageBuilder ReasoningMessage { get; } = new();
 
     /// <summary>
-    /// The message ID of the currently-streaming assistant message (text or reasoning).
-    /// null when no assistant message is active.
+    /// Whether there are pending tool calls not yet transferred to the current iteration.
     /// </summary>
-    public string? CurrentAssistantMessageId { get; set; }
+    public bool HasPendingToolCalls => _newToolCalls.Count > 0;
 
     /// <summary>
-    /// Tool calls accumulated during the current stream iteration, before they are
-    /// flushed alongside text content. Once flushed, they move to <see cref="ToolCallsInThisIteration"/>.
+    /// Number of pending tool calls not yet finalized.
     /// </summary>
-    public List<(string Id, string Name, string Arguments)> NewToolCalls { get; } = new();
+    public int PendingToolCallCount => _newToolCalls.Count;
 
     /// <summary>
     /// Tool calls that have been fully collected for the current iteration.
     /// These are ready to be executed after the LLM stream completes.
     /// </summary>
-    public List<(string Id, string Name, string Arguments)> ToolCallsInThisIteration { get; } = new();
+    public IReadOnlyList<(string Id, string Name, string Arguments)> ToolCallsInThisIteration
+        => _toolCallsInThisIteration;
 
     /// <summary>
     /// Accumulated token usage across all LLM calls in this run.
     /// </summary>
-    public LlmUsage? TotalUsage { get; set; }
+    public LlmUsage? TotalUsage { get; private set; }
 
     /// <summary>
     /// The current iteration index in the agent loop.
     /// </summary>
-    public int Iteration { get; set; }
+    public int Iteration { get; private set; }
 
     /// <summary>
     /// Maximum number of iterations allowed. Set before the loop begins.
@@ -80,7 +87,117 @@ public class AgentRuntimeData
     /// </summary>
     public string? RunId { get; set; }
 
-    // ── State management ──
+    // ── Message operations ──
+
+    /// <summary>
+    /// Adds a range of messages to both the working list and the new-message tracking list.
+    /// </summary>
+    public void AddMessages(IEnumerable<IMessage> messages)
+    {
+        foreach (var msg in messages)
+        {
+            _messages.Add(msg);
+            _newMessages.Add(msg);
+        }
+    }
+
+    /// <summary>
+    /// Adds a message to both the working list and the new-message tracking list.
+    /// Use this instead of directly adding to <see cref="Messages"/> so that
+    /// delta persistence works correctly.
+    /// </summary>
+    public void AddMessage(IMessage message)
+    {
+        _messages.Add(message);
+        _newMessages.Add(message);
+    }
+
+    /// <summary>
+    /// Clears the new-message tracking list after persistence.
+    /// </summary>
+    public void ClearNewMessages()
+    {
+        _newMessages.Clear();
+    }
+
+    // ── Tool call tracking ──
+
+    /// <summary>
+    /// Registers a completed tool call from the stream.
+    /// The call is stored in a pending list and will be transferred to
+    /// <see cref="ToolCallsInThisIteration"/> when content is flushed or
+    /// when <see cref="FinalizePendingToolCalls"/> is called.
+    /// </summary>
+    public void RegisterToolCall(string toolCallId, string functionName, string arguments)
+    {
+        _newToolCalls.Add((toolCallId, functionName, arguments));
+    }
+
+    // ── Flush operations (data only, no events) ──
+
+    /// <summary>
+    /// Flushes buffered text content and pending tool calls into an <see cref="AssistantTextMessage"/>.
+    /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
+    /// Returns the created message, or null if there is nothing to flush.
+    /// </summary>
+    public void FlushContentMessage()
+    {
+        if (!TextMessage.HasContent || TextMessage.MessageId == null) return;
+
+        var message = new AssistantTextMessage
+        {
+            Id = TextMessage.MessageId,
+            Content = TextMessage.Content,
+            ToolCalls = _newToolCalls.Select(tc => new LlmToolCall
+            {
+                Id = tc.Id,
+                FunctionName = tc.Name,
+                FunctionArguments = tc.Arguments
+            }).ToList()
+        };
+
+        AddMessage(message);
+        TextMessage.Reset();
+
+        // Transfer pending tool calls to the current iteration
+        _toolCallsInThisIteration.AddRange(_newToolCalls);
+        _newToolCalls.Clear();
+    }
+
+    /// <summary>
+    /// Flushes buffered reasoning content into a <see cref="ReasoningMessage"/>.
+    /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
+    /// Returns the created message, or null if there is nothing to flush.
+    /// </summary>
+    public void FlushReasoningMessage()
+    {
+        if (ReasoningMessage is { HasContent: true, MessageId: not null })
+        {
+            var message = new ReasoningMessage
+            {
+                Id = ReasoningMessage.MessageId,
+                Content = ReasoningMessage.Content
+            };
+
+            AddMessage(message);
+        }
+        ReasoningMessage.Reset();
+    }
+
+    /// <summary>
+    /// Moves any remaining pending tool calls to <see cref="ToolCallsInThisIteration"/>.
+    /// Handles the case where tool calls arrived without accompanying text content.
+    /// </summary>
+    public void FinalizePendingToolCalls()
+    {
+        if (_newToolCalls.Count > 0)
+        {
+            _toolCallsInThisIteration.AddRange(_newToolCalls);
+            _newToolCalls.Clear();
+        }
+    }
+
+    // ── Iteration management ──
 
     /// <summary>
     /// Attempts to begin a new iteration.
@@ -96,9 +213,6 @@ public class AgentRuntimeData
         if (Iteration > 0)
             ResetIterationState();
 
-        // On first call, Iteration is already 0 — don't increment yet.
-        // On subsequent calls, Iteration was incremented at the end of the
-        // previous loop body, so the value is correct for the next iteration.
         return true;
     }
 
@@ -111,16 +225,17 @@ public class AgentRuntimeData
     }
 
     /// <summary>
-    /// Resets per-iteration state: clears builders, tool call lists, and message ID.
+    /// Resets per-iteration state: clears builders, tool call lists, and message IDs.
     /// </summary>
     private void ResetIterationState()
     {
-        ContentBuilder.Clear();
-        ReasoningBuilder.Clear();
-        CurrentAssistantMessageId = null;
-        NewToolCalls.Clear();
-        ToolCallsInThisIteration.Clear();
+        TextMessage.Reset();
+        ReasoningMessage.Reset();
+        _newToolCalls.Clear();
+        _toolCallsInThisIteration.Clear();
     }
+
+    // ── Usage tracking ──
 
     /// <summary>
     /// Adds usage from a completed stream to the running total.
@@ -133,171 +248,5 @@ public class AgentRuntimeData
         TotalUsage = TotalUsage == null
             ? usage
             : TotalUsage + usage;
-    }
-
-    // ── Flush helpers ──
-
-    // ── Message start helpers ──
-
-    /// <summary>
-    /// Ensures a reasoning message is active. If no reasoning message has been started,
-    /// assigns a new <see cref="CurrentAssistantMessageId"/> and returns a
-    /// <see cref="ReasoningMessageStart"/> event. Returns null if already active.
-    /// </summary>
-    public ReasoningMessageStart? BeginReasoningMessage()
-    {
-        if (ReasoningBuilder.Length > 0 && CurrentAssistantMessageId != null)
-            return null;
-
-        CurrentAssistantMessageId = Guid.NewGuid().ToString("N");
-        return new ReasoningMessageStart()
-        {
-            MessageId = CurrentAssistantMessageId,
-        };
-    }
-
-    /// <summary>
-    /// Ensures a text message is active. If no text message has been started,
-    /// assigns a new <see cref="CurrentAssistantMessageId"/> and returns a
-    /// <see cref="TextMessageStart"/> event. Returns null if already active.
-    /// </summary>
-    public TextMessageStart? BeginTextMessage()
-    {
-        if (ContentBuilder.Length > 0 && CurrentAssistantMessageId != null)
-            return null;
-
-        CurrentAssistantMessageId = Guid.NewGuid().ToString("N");
-        return new TextMessageStart
-        {
-            MessageId = CurrentAssistantMessageId,
-        };
-    }
-
-    // ── Flush helpers ──
-
-    // ── Message helpers ──
-
-    /// <summary>
-    /// Adds a message to both <see cref="Messages"/> and <see cref="NewMessages"/>.
-    /// Use this instead of directly adding to <see cref="Messages"/> so that
-    /// delta persistence works correctly.
-    /// </summary>
-    public void AddMessage(IMessage message)
-    {
-        Messages.Add(message);
-        NewMessages.Add(message);
-    }
-
-    // ── Tool call helpers ──
-
-    /// <summary>
-    /// Registers a completed tool call from the stream.
-    /// The call is added to <see cref="NewToolCalls"/> and will be moved to
-    /// <see cref="ToolCallsInThisIteration"/> on the next flush or
-    /// when <see cref="FinalizeToolCalls"/> is called.
-    /// Returns a <see cref="ToolCallEnd"/> event for the caller to yield.
-    /// </summary>
-    public ToolCallEnd AddToolCall(string toolCallId, string functionName, string arguments)
-    {
-        NewToolCalls.Add((toolCallId, functionName, arguments));
-        return new ToolCallEnd
-        {
-            ToolCallId = toolCallId
-        };
-    }
-
-    // ── Append helpers ──
-
-    /// <summary>
-    /// Appends a reasoning delta and returns the corresponding <see cref="ReasoningMessageChunk"/> event.
-    /// Requires <see cref="CurrentAssistantMessageId"/> to be set (call <see cref="BeginReasoningMessage"/> first).
-    /// </summary>
-    public ReasoningMessageChunk AppendReasoningDelta(string delta)
-    {
-        ReasoningBuilder.Append(delta);
-        return new ReasoningMessageChunk
-        {
-            MessageId = CurrentAssistantMessageId!,
-            Delta = delta
-        };
-    }
-
-    /// <summary>
-    /// Appends a text delta and returns the corresponding <see cref="TextMessageChunk"/> event.
-    /// Requires <see cref="CurrentAssistantMessageId"/> to be set (call <see cref="BeginTextMessage"/> first).
-    /// </summary>
-    public TextMessageChunk AppendTextDelta(string delta)
-    {
-        ContentBuilder.Append(delta);
-        return new TextMessageChunk()
-        {
-            MessageId = CurrentAssistantMessageId!,
-            Delta = delta
-        };
-    }
-
-    // ── Flush helpers ──
-
-    /// <summary>
-    /// Flushes buffered text content into an <see cref="AssistantTextMessage"/>,
-    /// transfers accumulated tool calls to <see cref="ToolCallsInThisIteration"/>,
-    /// and yields a <see cref="TextMessageEnd"/> event.
-    /// </summary>
-    public IEnumerable<IEvent> FlushTextContent()
-    {
-        if (ContentBuilder.Length <= 0 || CurrentAssistantMessageId == null)
-            yield break;
-
-        AddMessage(new AssistantTextMessage
-        {
-            Content = ContentBuilder.ToString(),
-            ToolCalls = NewToolCalls.Select(tc => new LlmToolCall
-            {
-                Id = tc.Id,
-                FunctionName = tc.Name,
-                FunctionArguments = tc.Arguments
-            }).ToList()
-        });
-        ContentBuilder.Clear();
-        ToolCallsInThisIteration.AddRange(NewToolCalls);
-        NewToolCalls.Clear();
-        yield return new TextMessageEnd()
-        {
-            MessageId = CurrentAssistantMessageId,
-        };
-    }
-
-    /// <summary>
-    /// Flushes buffered reasoning content into a <see cref="ReasoningMessage"/>
-    /// and yields a <see cref="ReasoningMessageEnd"/> event.
-    /// </summary>
-    public IEnumerable<IEvent> FlushReasoningContent()
-    {
-        if (ReasoningBuilder.Length <= 0 || CurrentAssistantMessageId == null)
-            yield break;
-
-        AddMessage(new ReasoningMessage
-        {
-            Content = ReasoningBuilder.ToString()
-        });
-        ReasoningBuilder.Clear();
-        yield return new ReasoningMessageEnd()
-        {
-            MessageId = CurrentAssistantMessageId,
-        };
-    }
-
-    /// <summary>
-    /// Moves any remaining tool calls from <see cref="NewToolCalls"/>
-    /// to <see cref="ToolCallsInThisIteration"/>.
-    /// Handles the case where tool calls arrived without accompanying text content.
-    /// </summary>
-    public void FinalizeToolCalls()
-    {
-        if (NewToolCalls.Count > 0)
-        {
-            ToolCallsInThisIteration.AddRange(NewToolCalls);
-            NewToolCalls.Clear();
-        }
     }
 }
