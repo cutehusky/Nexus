@@ -1,0 +1,13 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+      <ItemGroup>
+        <PackageReference Include="OpenAI" Version="2.12.0" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />
+    </ItemGroup>
+</Project>

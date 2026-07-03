@@ -1,0 +1,12 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+    <ItemGroup>
+      <Reference Include="System.Text.Json">
+        <HintPath>..\..\..\..\..\..\..\home\yihong\.nuget\packages\system.text.json\10.0.3\lib\netstandard2.0\System.Text.Json.dll</HintPath>
+      </Reference>
+    </ItemGroup>
+</Project>

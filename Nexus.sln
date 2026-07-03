@@ -1,0 +1,28 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.Core", "Nexus.Core\Nexus.Core.csproj", "{F5D1971F-53AA-403C-8491-578242C04213}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DemoConsoleApp", "DemoConsoleApp\DemoConsoleApp.csproj", "{F0B3AC28-C7CC-4272-82A2-F5199AE9444C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Nexus.OpenAI", "Nexus.OpenAI\Nexus.OpenAI.csproj", "{4A9C81AC-AA67-4BAE-AB60-3B907F9A4C08}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F5D1971F-53AA-403C-8491-578242C04213}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F5D1971F-53AA-403C-8491-578242C04213}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F5D1971F-53AA-403C-8491-578242C04213}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F5D1971F-53AA-403C-8491-578242C04213}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F0B3AC28-C7CC-4272-82A2-F5199AE9444C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F0B3AC28-C7CC-4272-82A2-F5199AE9444C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F0B3AC28-C7CC-4272-82A2-F5199AE9444C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F0B3AC28-C7CC-4272-82A2-F5199AE9444C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4A9C81AC-AA67-4BAE-AB60-3B907F9A4C08}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4A9C81AC-AA67-4BAE-AB60-3B907F9A4C08}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4A9C81AC-AA67-4BAE-AB60-3B907F9A4C08}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4A9C81AC-AA67-4BAE-AB60-3B907F9A4C08}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
