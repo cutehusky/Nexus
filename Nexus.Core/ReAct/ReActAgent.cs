@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
-using Nexus.Core.LLM;
 using Nexus.Core.Tools;
 
 namespace Nexus.Core.ReAct;
@@ -110,39 +108,8 @@ public partial class ReActAgent<T> : AgentBase<T>
             await foreach (var streamEvent in _config.LlmProvider.StreamAsync(llmRequest, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                switch (streamEvent)
-                {
-                    case ReasoningDeltaEvent reasoningEvent:
-                        foreach (var e in HandleReasoningDeltaEvent(reasoningEvent, runtime))
-                            yield return e;
-                        break;
-
-                    case TextDeltaEvent textEvent:
-                        foreach (var e in HandleTextDeltaEvent(textEvent, runtime))
-                            yield return e;
-                        break;
-
-                    case ToolCallStartedEvent tcStarted:
-                        foreach (var e in HandleToolCallStartedEvent(tcStarted))
-                            yield return e;
-                        break;
-
-                    case ToolCallArgumentsEvent tcArgs:
-                        foreach (var e in HandleToolCallArgumentsEvent(tcArgs))
-                            yield return e;
-                        break;
-
-                    case ToolCallFinishedEvent tcFinished:
-                        foreach (var e in HandleToolCallFinishedEvent(tcFinished, runtime))
-                            yield return e;
-                        break;
-
-                    case StreamCompletedEvent completed:
-                        foreach (var e in HandleStreamCompletedEvent(completed, runtime))
-                            yield return e;
-                        break;
-                }
+                foreach (var e in HandleLlmStreamEvent(streamEvent, runtime))
+                    yield return e;
             }
 
             var hasToolCalls = runtime.HasToolCallsInThisIteration;
@@ -177,26 +144,7 @@ public partial class ReActAgent<T> : AgentBase<T>
                 Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, interrupted=true");
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
 
-                // Emit state and messages snapshots before RunFinished so that
-                // clients can rebuild their UI state without querying storage.
-                yield return new StateSnapshot
-                {
-                    Snapshot = new Dictionary<string, object>
-                    {
-                        ["iteration"] = runtime.Iteration,
-                        ["pendingInterrupts"] = runtime.StateSnapshot.PendingInterrupts,
-                        ["runId"] = runtime.RunId ?? "",
-                        ["threadId"] = runtime.ThreadId ?? ""
-                    }
-                };
-                
-                yield return new MessagesSnapshot
-                {
-                    Messages = runtime.Messages
-                };
-
                 Logger.LogAgentEvent("ReActAgent", "RunFinished",  $"iteration={runtime.Iteration}, interrupted=true, pendingInterrupts={runtime.StateSnapshot.PendingInterrupts.Count}");
-
                 yield return CreateRunFinished(
                     "interrupt",
                     default,

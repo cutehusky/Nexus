@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using Nexus.Core.LLM;
 
 namespace Nexus.Core.Agent.Event;
 
@@ -18,7 +20,27 @@ public class StateSnapshot : EventBase
     /// <summary>
     /// Complete state snapshot data.
     /// </summary>
-    public IReadOnlyDictionary<string, object> Snapshot { get; init; } = new Dictionary<string, object>();
+    public StateSnapshotPayload? Snapshot { get; init; }
+}
+
+public sealed class StateSnapshotPayload
+{
+    public string ThreadId { get; init; } = null!;
+
+    public string? ActiveRunId { get; init; }
+
+    public int Iteration { get; init; }
+
+    public LlmUsage? TotalUsage { get; init; }
+
+    public IReadOnlyList<Interrupt> PendingInterrupts { get; init; }
+        = Array.Empty<Interrupt>();
+
+    public IReadOnlyDictionary<string, object> Variables { get; init; }
+        = new Dictionary<string, object>();
+
+    public IReadOnlyDictionary<string, object> Metadata { get; init; }
+        = new Dictionary<string, object>();
 }
 
 /// <summary>

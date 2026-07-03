@@ -87,4 +87,44 @@ public partial class ReActAgent<T>
             yield return CreateReasoningMessageEnd(flushedReasoningMessageId);
         }
     }
+
+    /// <summary>
+    /// Dispatches an <see cref="LlmStreamEvent"/> to the appropriate handler based on its type.
+    /// Eliminates the <c>switch</c> boilerplate from the main agent loop.
+    /// </summary>
+    private IEnumerable<IEvent> HandleLlmStreamEvent(LlmStreamEvent streamEvent, AgentRuntimeData runtime)
+    {
+        switch (streamEvent)
+        {
+            case ReasoningDeltaEvent reasoningEvent:
+                foreach (var e in HandleReasoningDeltaEvent(reasoningEvent, runtime))
+                    yield return e;
+                break;
+
+            case TextDeltaEvent textEvent:
+                foreach (var e in HandleTextDeltaEvent(textEvent, runtime))
+                    yield return e;
+                break;
+
+            case ToolCallStartedEvent tcStarted:
+                foreach (var e in HandleToolCallStartedEvent(tcStarted))
+                    yield return e;
+                break;
+
+            case ToolCallArgumentsEvent tcArgs:
+                foreach (var e in HandleToolCallArgumentsEvent(tcArgs))
+                    yield return e;
+                break;
+
+            case ToolCallFinishedEvent tcFinished:
+                foreach (var e in HandleToolCallFinishedEvent(tcFinished, runtime))
+                    yield return e;
+                break;
+
+            case StreamCompletedEvent completed:
+                foreach (var e in HandleStreamCompletedEvent(completed, runtime))
+                    yield return e;
+                break;
+        }
+    }
 }

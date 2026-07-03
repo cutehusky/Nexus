@@ -63,12 +63,12 @@ public class AgentRuntimeData
     /// <summary>
     /// The conversation thread ID for this execution.
     /// </summary>
-    public string? ThreadId { get; set; }
+    public string ThreadId { get; init; } = null!;
 
     /// <summary>
     /// The run ID for this execution.
     /// </summary>
-    public string? RunId { get; set; }
+    public string RunId { get; init; } = null!;
 
     /// <summary>
     /// The state snapshot loaded at the start of the run.

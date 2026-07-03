@@ -32,7 +32,7 @@ public abstract class AgentBase<T> : IAgent<T>
     // ── Configuration ──
 
     /// <summary>JSON serializer options used for structured output deserialization.</summary>
-    protected static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
@@ -178,6 +178,11 @@ public abstract class AgentBase<T> : IAgent<T>
    
         await foreach (var evt in StreamAsyncCore(threadId, input, runtime, cancellationToken))
         {
+            if ((evt is RunFinished<T> or RunError) && Config.EmitSnapshots)
+            {
+                foreach (var e in YieldSnapshotEvents(runtime))
+                    yield return e;
+            }
             yield return evt;
         }
     }
@@ -483,6 +488,52 @@ public abstract class AgentBase<T> : IAgent<T>
             Content = content,
             Role = role
         };
+    }
+
+    // ── Event factory helpers (State/Messages snapshot) ──
+
+    /// <summary>
+    /// Creates a <see cref="StateSnapshot"/> event with the current agent state.
+    /// </summary>
+    protected static StateSnapshot CreateStateSnapshot(
+        AgentRuntimeData runtime
+        )
+    {
+        return new StateSnapshot
+        {
+            Snapshot = new StateSnapshotPayload()
+            {
+                Iteration = runtime.Iteration,
+                PendingInterrupts = runtime.StateSnapshot.PendingInterrupts,
+                ActiveRunId = string.IsNullOrEmpty(runtime.RunId) ? null : runtime.RunId,
+                ThreadId = runtime.ThreadId,
+                TotalUsage = runtime.TotalUsage,
+                Variables = runtime.StateSnapshot.GetAll(),
+            }
+        };
+    }
+
+    /// <summary>
+    /// Creates a <see cref="MessagesSnapshot"/> event with the current conversation messages.
+    /// </summary>
+    protected static MessagesSnapshot CreateMessagesSnapshot(IReadOnlyList<IMessage> messages)
+    {
+        return new MessagesSnapshot
+        {
+            Messages = messages
+        };
+    }
+
+    /// <summary>
+    /// Yields both <see cref="StateSnapshot"/> and <see cref="MessagesSnapshot"/> events from
+    /// the current <see cref="AgentRuntimeData"/>. Convenience helper for subclasses that need
+    /// to emit both snapshots together (e.g., before an interrupt <see cref="RunFinished{T}"/>).
+    /// </summary>
+    protected static IEnumerable<IEvent> YieldSnapshotEvents(AgentRuntimeData runtime)
+    {
+        yield return CreateStateSnapshot(runtime);
+
+        yield return CreateMessagesSnapshot(runtime.Messages);
     }
 
     // ── Final result extraction ──

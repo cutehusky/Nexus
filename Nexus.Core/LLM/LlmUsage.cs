@@ -122,4 +122,12 @@ public record LlmUsage
 
         return left.Add(right);
     }
+
+    public override string ToString()
+    {
+        return $"LlmUsage(Requests={Requests}, ToolCalls={ToolCalls}, InputTokens={InputTokens}, " +
+               $"CacheWriteTokens={CacheWriteTokens}, CacheReadTokens={CacheReadTokens}, " +
+               $"InputAudioTokens={InputAudioTokens}, CacheAudioReadTokens={CacheAudioReadTokens}, " +
+               $"OutputTokens={OutputTokens}, Details={Details?.Count ?? 0} entries)";
+    }
 }

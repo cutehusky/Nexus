@@ -169,7 +169,10 @@ public class Utils
             // ── State events ──
             if (agentEvent is StateSnapshot stateSnapshot)
             {
-                Console.WriteLine($"[StateSnapshot] keys={string.Join(", ", stateSnapshot.Snapshot.Keys)}");
+                if (stateSnapshot.Snapshot != null)
+                {
+                    Console.WriteLine($"[StateSnapshot] keys={string.Join(", ", stateSnapshot.Snapshot.Variables.Keys)} Usage={stateSnapshot.Snapshot.TotalUsage}");
+                }
                 continue;
             }
 

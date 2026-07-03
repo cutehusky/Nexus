@@ -19,5 +19,7 @@ namespace Nexus.Core.Agent
         /// LLM temperature setting (0.0 = deterministic, 1.0 = creative).
         /// </summary>
         public double Temperature { get; init; } = 0.7;
+        
+        public bool EmitSnapshots { get; init; } = true;
     }
 }
