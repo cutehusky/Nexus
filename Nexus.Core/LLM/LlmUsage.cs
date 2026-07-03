@@ -20,40 +20,47 @@ public record LlmUsage
     public int Requests { get; init; }
 
     /// <summary>
-    /// Number of successful tool calls executed during the run.
-    /// Used when aggregating usage across an agent run.
-    /// </summary>
-    public int ToolCalls { get; init; }
-
-    /// <summary>
     /// Total number of input/prompt tokens.
     /// </summary>
     public int InputTokens { get; init; }
 
     /// <summary>
-    /// Total number of tokens written to the cache (prompt caching writes).
+    /// Total number of input cache miss tokens
     /// </summary>
-    public int CacheWriteTokens { get; init; }
+    public int InputCacheMissTokens { get; init; }
 
     /// <summary>
-    /// Total number of tokens read from the cache (prompt caching hits).
+    /// Total number of input caching hits tokens
     /// </summary>
-    public int CacheReadTokens { get; init; }
+    public int InputCacheHitTokens { get; init; }
 
+    /// <summary>
+    /// Total number of output tokens.
+    /// </summary>
+    public int OutputTokens { get; init; }
+    
+    
     /// <summary>
     /// Total number of audio input tokens.
     /// </summary>
     public int InputAudioTokens { get; init; }
 
     /// <summary>
-    /// Total number of audio tokens read from the cache.
+    /// Total number of cache miss audio tokens
     /// </summary>
-    public int CacheAudioReadTokens { get; init; }
-
+    public int InputAudioCacheMissToken { get; init; }
+    
     /// <summary>
-    /// Total number of output/completion tokens.
+    /// Total number of cache hit audio tokens
     /// </summary>
-    public int OutputTokens { get; init; }
+    public int InputAudioCacheHitToken { get; init; }
+    
+    /// <summary>
+    /// Total number of audio output tokens.
+    /// </summary>
+    public int OutputAudioTokens { get; init; }
+    
+    public int ReasoningTokens { get; init; }
 
     /// <summary>
     /// Any extra details returned by the model provider.
@@ -100,13 +107,15 @@ public record LlmUsage
         return new LlmUsage
         {
             Requests = Requests + (other.Requests > 0 ? other.Requests : 1),
-            ToolCalls = ToolCalls + other.ToolCalls,
             InputTokens = InputTokens + other.InputTokens,
-            CacheWriteTokens = CacheWriteTokens + other.CacheWriteTokens,
-            CacheReadTokens = CacheReadTokens + other.CacheReadTokens,
-            InputAudioTokens = InputAudioTokens + other.InputAudioTokens,
-            CacheAudioReadTokens = CacheAudioReadTokens + other.CacheAudioReadTokens,
+            InputCacheMissTokens = InputCacheMissTokens + other.InputCacheMissTokens,
+            InputCacheHitTokens = InputCacheHitTokens + other.InputCacheHitTokens,
             OutputTokens = OutputTokens + other.OutputTokens,
+            InputAudioTokens = InputAudioTokens + other.InputAudioTokens,
+            InputAudioCacheHitToken = InputAudioCacheHitToken + other.InputAudioCacheHitToken,
+            InputAudioCacheMissToken = InputAudioCacheMissToken + other.InputAudioCacheMissToken,
+            OutputAudioTokens = OutputAudioTokens + other.OutputAudioTokens,
+            ReasoningTokens = ReasoningTokens + other.ReasoningTokens,
             Details = mergedDetails.Count > 0 ? mergedDetails : null
         };
     }
@@ -125,9 +134,11 @@ public record LlmUsage
 
     public override string ToString()
     {
-        return $"LlmUsage(Requests={Requests}, ToolCalls={ToolCalls}, InputTokens={InputTokens}, " +
-               $"CacheWriteTokens={CacheWriteTokens}, CacheReadTokens={CacheReadTokens}, " +
-               $"InputAudioTokens={InputAudioTokens}, CacheAudioReadTokens={CacheAudioReadTokens}, " +
-               $"OutputTokens={OutputTokens}, Details={Details?.Count ?? 0} entries)";
+        return $"LlmUsage(Requests={Requests}, InputTokens={InputTokens}, " +
+               $"InputCacheMissTokens={InputCacheMissTokens}, InputCacheHitTokens={InputCacheHitTokens}, " +
+               $"InputAudioTokens={InputAudioTokens}, " +
+               $"InputAudioCacheMissToken={InputAudioCacheMissToken}, InputAudioCacheHitToken={InputAudioCacheHitToken}, " +
+               $"OutputTokens={OutputTokens}, OutputAudioTokens={OutputAudioTokens}, " + 
+               $"ReasoningTokens={ReasoningTokens})";
     }
 }

@@ -10,6 +10,7 @@ using Nexus.Core.LLM;
 using OpenAI;
 using OpenAI.Chat;
 using System.ClientModel; // For ApiKeyCredential
+using System.ClientModel.Primitives; 
 
 namespace Nexus.OpenAI;
 
@@ -210,15 +211,7 @@ public class OpenAiLlmProvider : ILlmProvider
                     }
                 }
 
-                LlmUsage? usage = null;
-                if (update.Usage != null)
-                {
-                    usage = new LlmUsage
-                    {
-                        InputTokens = (int)update.Usage.InputTokenCount,
-                        OutputTokens = (int)update.Usage.OutputTokenCount,
-                    };
-                }
+                var usage = MapUsage(update.Usage);
 
                 _logger.LogStreamCompleted("OpenAI", finishReason, usage);
                 yield return new StreamCompletedEvent
@@ -236,6 +229,10 @@ public class OpenAiLlmProvider : ILlmProvider
 
     /// <summary>
     /// Maps the Nexus Core <see cref="IMessage"/> list to OpenAI <see cref="ChatMessage"/> list.
+    /// Consecutive assistant-turn messages (Reasoning, AssistantText, AssistantMessage with tool calls)
+    /// are merged into a single OpenAI assistant message, since DeepSeek and other reasoning models
+    /// expect reasoning content, text, and tool calls to appear in the same assistant message.
+    /// A turn boundary is detected at User, Tool, or System messages.
     /// </summary>
     private static List<ChatMessage> MapMessages(LlmRequest request)
     {
@@ -247,12 +244,63 @@ public class OpenAiLlmProvider : ILlmProvider
             messages.Add(ChatMessage.CreateSystemMessage(request.SystemPrompt));
         }
 
+        var turnContent = new System.Text.StringBuilder();
+        var turnReasoning = new System.Text.StringBuilder();
+        var turnToolCalls = new List<ChatToolCall>();
+
+        void FlushTurn()
+        {
+            if (turnContent.Length == 0 && turnReasoning.Length == 0 && turnToolCalls.Count == 0)
+                return;
+
+            var content = turnContent.ToString();
+            var reasoning = turnReasoning.ToString();
+
+            ChatMessage msg;
+            if (turnToolCalls.Count > 0)
+            {
+                var assistantMsg = new AssistantChatMessage(turnToolCalls);
+                if (!string.IsNullOrEmpty(content))
+                {
+                    // assistantMsg.Content.Add(ChatMessageContentPart.CreateTextPart(content));
+#pragma warning disable SCME0001
+                    assistantMsg.Patch.Set("$.content"u8, content);
+#pragma warning restore SCME0001
+                }
+                msg = assistantMsg;
+            }
+            else
+            {
+                // msg = ChatMessage.CreateAssistantMessage(content);
+                var assistantMsg = new AssistantChatMessage();
+#pragma warning disable SCME0001
+                assistantMsg.Patch.Set("$.content"u8, content);
+#pragma warning restore SCME0001
+                msg = assistantMsg;
+            }
+
+            if (!string.IsNullOrEmpty(reasoning))
+            {
+#pragma warning disable SCME0001
+                msg.Patch.Set("$.reasoning_content"u8, reasoning);
+#pragma warning restore SCME0001
+            }
+
+            messages.Add(msg);
+            
+            turnContent.Clear();
+            turnReasoning.Clear();
+            turnToolCalls.Clear();
+        }
+
         foreach (var message in request.Messages)
         {
             switch (message.Role)
             {
                 case MessageRole.System:
                 {
+                    // Flush any pending assistant turn before system message
+                    FlushTurn();
                     if (message is ITextMessage textMsg)
                     {
                         // Only add if we didn't already add a system prompt
@@ -261,59 +309,60 @@ public class OpenAiLlmProvider : ILlmProvider
                             messages.Add(ChatMessage.CreateSystemMessage(textMsg.Content));
                         }
                     }
-
                     break;
                 }
 
                 case MessageRole.User:
                 {
+                    // Flush any pending assistant turn before user message
+                    FlushTurn();
                     if (message is ITextMessage textMsg)
                     {
                         messages.Add(ChatMessage.CreateUserMessage(textMsg.Content));
                     }
+                    break;
+                }
 
+                case MessageRole.Reasoning:
+                {
+                    // Accumulate reasoning content into the current turn
+                    if (message is ITextMessage reasoningMsg)
+                    {
+                        turnReasoning.Append(reasoningMsg.Content);
+                    }
                     break;
                 }
 
                 case MessageRole.Assistant:
                 {
-                    if (message is AssistantTextMessage assistantMsg)
+                    // Accumulate text content and tool calls into the current turn
+                    if (message is ITextMessage textMsg)
                     {
-                        var hasToolCalls = assistantMsg.ToolCalls is { Count: > 0 };
-
-                        if (hasToolCalls)
+                        turnContent.Append(textMsg.Content);
+                    }
+                    if (message is AssistantMessage { ToolCalls.Count: > 0 } assistantMsg)
+                    {
+                        foreach (var tc in assistantMsg.ToolCalls)
                         {
-                            var toolCalls = assistantMsg.ToolCalls!
-                                .Select(tc => ChatToolCall.CreateFunctionToolCall(
-                                    tc.Id,
-                                    tc.FunctionName,
-                                    BinaryData.FromString(tc.FunctionArguments ?? "{}")))
-                                .ToArray();
-
-                            // Note: OpenAI SDK v2.12 doesn't have a combined content+toolCalls factory method.
-                            // When tool calls are present, we send them via the toolCalls-only overload.
-                            // The content text (if any) is embedded in the assistant message model and will
-                            // be preserved in the conversation history for the next request.
-                            messages.Add(ChatMessage.CreateAssistantMessage(toolCalls));
-                        }
-                        else if (!string.IsNullOrEmpty(assistantMsg.Content))
-                        {
-                            messages.Add(ChatMessage.CreateAssistantMessage(assistantMsg.Content));
+                            turnToolCalls.Add(ChatToolCall.CreateFunctionToolCall(
+                                tc.Id,
+                                tc.FunctionName,
+                                BinaryData.FromString(tc.FunctionArguments ?? "{}")));
                         }
                     }
-
                     break;
                 }
 
                 case MessageRole.Tool:
                 {
-                    if (message is ToolMessage toolMsg
-                        && toolMsg is ITextMessage textMsg)
+                    // Tool message is a turn boundary — flush pending assistant turn first
+                    FlushTurn();
+                    if (message is ToolTextMessage toolTextMsg)
                     {
                         messages.Add(ChatMessage.CreateToolMessage(
-                            toolMsg.ToolCallId,
-                            textMsg.Content));
-
+                            toolTextMsg.ToolCallId,
+                            toolTextMsg.IsSuccess ? toolTextMsg.Content : $"${toolTextMsg.Content}[Tool Error] {toolTextMsg.Error ?? "Unknown error"}")
+                        );
                         break;
                     }
 
@@ -324,11 +373,37 @@ public class OpenAiLlmProvider : ILlmProvider
                             fallbackTool.ToolCallId,
                             string.Empty));
                     }
-
                     break;
                 }
             }
         }
+
+        // Flush any remaining assistant turn at end of messages
+        FlushTurn();
+
+        Console.WriteLine("\n====================== [DEBUG OUTBOUND JSON] ======================");
+        for (int i = 0; i < messages.Count; i++)
+        {
+            var msg = messages[i];
+            try
+            {
+                ModelReaderWriterOptions optionsFormat = 
+                    ModelReaderWriterOptions.Json;
+                
+                BinaryData rawBytes = ModelReaderWriter.Write(msg, optionsFormat);
+                
+                string jsonString = rawBytes.ToString();
+                
+                Console.WriteLine($"[Message #{i}]");
+                Console.WriteLine(jsonString);
+                Console.WriteLine(new string('-', 60));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Message #{i}] Failed to serialize: {ex.Message}");
+            }
+        }
+        Console.WriteLine("=========================================================================\n");
 
         return messages;
     }
@@ -483,16 +558,7 @@ public class OpenAiLlmProvider : ILlmProvider
             FunctionArguments = tc.FunctionArguments?.ToString() ?? "{}"
         }).ToList();
 
-        LlmUsage? usage = null;
-        if (response.Usage != null)
-        {
-            usage = new LlmUsage
-            {
-                InputTokens = (int)response.Usage.InputTokenCount,
-                OutputTokens = (int)response.Usage.OutputTokenCount,
-            };
-        }
-
+        var usage = MapUsage(response.Usage);
         return new LlmResponse
         {
             Content = response.Content?.FirstOrDefault()?.Text,
@@ -518,5 +584,96 @@ public class OpenAiLlmProvider : ILlmProvider
         if (reason == ChatFinishReason.ContentFilter) return "content_filter";
 
         return reason.ToString();
+    }
+    
+    
+    public static LlmUsage? MapUsage(ChatTokenUsage? openAiUsage)
+    {
+        if (openAiUsage == null) return null;
+
+        var inputTokens = openAiUsage.InputTokenCount;
+        var outputTokens = openAiUsage.OutputTokenCount;
+
+        var inputCacheHitTokens = 0;
+        
+        if (openAiUsage.InputTokenDetails?.CachedTokenCount > 0)
+        {
+            inputCacheHitTokens = openAiUsage.InputTokenDetails.CachedTokenCount;
+        }
+#pragma warning disable SCME0001
+        // deepseek
+        else if (openAiUsage.Patch.TryGetJson("$.prompt_cache_hit_tokens"u8, out var rawHitBytes))
+#pragma warning restore SCME0001
+        {
+            using var doc = JsonDocument.Parse(rawHitBytes);
+            if (doc.RootElement.ValueKind == JsonValueKind.Number)
+            {
+                inputCacheHitTokens = doc.RootElement.GetInt32();
+            }
+        }
+
+        var inputCacheMissToken = 0;
+#pragma warning disable SCME0001
+        // deepseek
+        if (openAiUsage.Patch.TryGetJson("$.prompt_cache_miss_tokens"u8, out var rawMissBytes))
+#pragma warning restore SCME0001
+        {
+            using var doc = JsonDocument.Parse(rawMissBytes);
+            if (doc.RootElement.ValueKind == JsonValueKind.Number)
+            {
+                inputCacheMissToken = doc.RootElement.GetInt32();
+            }
+        }
+        else
+        {
+            // fallback
+            inputCacheMissToken = Math.Max(0, inputTokens - inputCacheHitTokens);
+        }
+
+        var reasoningTokens = 0;
+        if (openAiUsage.OutputTokenDetails?.ReasoningTokenCount > 0)
+        {
+            reasoningTokens = openAiUsage.OutputTokenDetails.ReasoningTokenCount;
+        }
+#pragma warning disable SCME0001
+        // deepseek
+        else if (openAiUsage.Patch.TryGetJson("$.completion_tokens_details.reasoning_tokens"u8, out var rawReasoningDetailsBytes))
+#pragma warning restore SCME0001
+        {
+            using var doc = JsonDocument.Parse(rawReasoningDetailsBytes);
+            if (doc.RootElement.ValueKind == JsonValueKind.Number)
+            {
+                reasoningTokens = doc.RootElement.GetInt32();
+            }
+        }
+#pragma warning disable SCME0001
+        else if (openAiUsage.Patch.TryGetJson("$.reasoning_tokens"u8, out var rawReasoningRootBytes))
+#pragma warning restore SCME0001
+        {
+            using var doc = JsonDocument.Parse(rawReasoningRootBytes);
+            if (doc.RootElement.ValueKind == JsonValueKind.Number)
+            {
+                reasoningTokens = doc.RootElement.GetInt32();
+            }
+        }
+
+        int inputAudioTokens = openAiUsage.InputTokenDetails?.AudioTokenCount ?? 0;
+        int outAudioTokens = openAiUsage.OutputTokenDetails?.AudioTokenCount ?? 0;
+        
+        Console.WriteLine($"[DEBUG] Usage: InputTokens={inputTokens}, InputCacheHitTokens={inputCacheHitTokens}, InputCacheMissTokens={inputCacheMissToken}, OutputTokens={outputTokens}, InputAudioTokens={inputAudioTokens}, OutputAudioTokens={outAudioTokens}, ReasoningTokens={reasoningTokens}");
+
+        return new LlmUsage
+        {
+            Requests = 1,
+            InputTokens = inputTokens,
+            InputCacheHitTokens = inputCacheHitTokens,
+            InputCacheMissTokens = inputCacheMissToken,
+            OutputTokens = outputTokens,
+            InputAudioTokens = inputAudioTokens,
+            InputAudioCacheHitToken = 0,
+            InputAudioCacheMissToken = 0,
+            OutputAudioTokens = outAudioTokens,
+            ReasoningTokens = reasoningTokens,
+        };
     }
 }

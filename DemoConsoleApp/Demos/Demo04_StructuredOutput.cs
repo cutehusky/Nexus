@@ -76,7 +76,7 @@ Do not include markdown formatting or any text outside the JSON array."
             }
 
             // Print all events except raw RunFinished<T> (handled above)
-            PrintEvent(evt);
+            Utils.ConsolePrintEvent<BookRecommendation[]>(evt);
         }
 
         Console.WriteLine();
@@ -101,95 +101,6 @@ Do not include markdown formatting or any text outside the JSON array."
         else
         {
             Console.WriteLine("\n[Structured Result] No books returned or deserialization failed.");
-        }
-    }
-
-    private static void PrintEvent(IEvent evt)
-    {
-        switch (evt)
-        {
-            case RunStarted runStarted:
-                Console.WriteLine($"[RunStarted] threadId={runStarted.ThreadId}, runId={runStarted.RunId}");
-                break;
-
-            case RunFinished<BookRecommendation[]>:
-                // Handled by the caller
-                break;
-
-            case RunError runError:
-                Console.WriteLine($"[RunError] code={runError.Code ?? "(none)"}, message={runError.Message}");
-                break;
-
-            case StepStarted stepStarted:
-                Console.WriteLine($"\n[StepStarted] name={stepStarted.StepName}");
-                break;
-
-            case StepFinished stepFinished:
-                Console.WriteLine($"\n[StepFinished] name={stepFinished.StepName}");
-                break;
-
-            case ReasoningMessageStart reasoningMsgStart:
-                Console.WriteLine($"\n[ReasoningMessageStart] messageId={reasoningMsgStart.MessageId}");
-                break;
-
-            case ReasoningMessageChunk reasoningChunk:
-                if (reasoningChunk.Delta != null)
-                {
-                    Console.ForegroundColor = ConsoleColor.DarkGray;
-                    Console.Write(reasoningChunk.Delta);
-                    Console.ResetColor();
-                }
-                break;
-
-            case ReasoningMessageEnd reasoningMsgEnd:
-                Console.WriteLine($"\n[ReasoningMessageEnd] messageId={reasoningMsgEnd.MessageId}");
-                break;
-
-            case TextMessageStart textMsgStart:
-                Console.WriteLine($"\n[TextMessageStart] messageId={textMsgStart.MessageId}");
-                break;
-
-            case TextMessageChunk textChunk:
-                if (textChunk.Delta != null)
-                {
-                    Console.ForegroundColor = ConsoleColor.White;
-                    Console.Write(textChunk.Delta);
-                    Console.ResetColor();
-                }
-                break;
-
-            case TextMessageEnd textMsgEnd:
-                Console.WriteLine($"\n[TextMessageEnd] messageId={textMsgEnd.MessageId}");
-                break;
-
-            case ToolCallStart toolCallStart:
-                Console.WriteLine($"\n[ToolCallStart] toolCallId={toolCallStart.ToolCallId}, name={toolCallStart.ToolCallName}");
-                break;
-
-            case ToolCallArgs toolCallArgs:
-                Console.ForegroundColor = ConsoleColor.Cyan;
-                Console.Write(toolCallArgs.Delta);
-                Console.ResetColor();
-                break;
-
-            case ToolCallEnd toolCallEnd:
-                Console.WriteLine($"\n[ToolCallEnd] toolCallId={toolCallEnd.ToolCallId}");
-                break;
-
-            case ToolCallResult toolResult:
-                var contentPreview = toolResult.Content.Length > 100
-                    ? toolResult.Content[..100] + "..."
-                    : toolResult.Content;
-                Console.WriteLine($"\n[ToolCallResult] toolCallId={toolResult.ToolCallId}, content={contentPreview}");
-                break;
-
-            case EventBase eb:
-                Console.WriteLine($"[EventBase] type={eb.Type}, id={eb.Id}");
-                break;
-
-            default:
-                Console.WriteLine($"[Unknown IEvent] {evt.GetType().Name}");
-                break;
         }
     }
 }

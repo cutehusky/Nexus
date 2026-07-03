@@ -14,7 +14,7 @@ public record LlmRequest
     /// The conversation messages to send to the LLM.
     /// The provider is responsible for mapping these to its native message format.
     /// </summary>
-    public IReadOnlyList<IMessage> Messages { get; init; } = System.Array.Empty<IMessage>();
+    public IReadOnlyList<IMessage> Messages { get; init; } = [];
 
     /// <summary>
     /// Optional system prompt override. If not set, the system message from <see cref="Messages"/> is used.

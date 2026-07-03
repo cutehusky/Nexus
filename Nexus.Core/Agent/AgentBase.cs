@@ -251,7 +251,7 @@ public abstract class AgentBase<T> : IAgent<T>
             ? Config.SystemPrompt
             : null;
 
-        var modelConfig = ModelConfig ?? new LLM.ModelConfig();
+        var modelConfig = ModelConfig ?? new ModelConfig();
         return modelConfig.ToLlmRequest(
             messages,
             tools,
