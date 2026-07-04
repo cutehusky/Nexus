@@ -53,7 +53,7 @@ public partial class ReActAgent<T> : AgentBase<T>
             id,
             name,
             config.Logger,
-            config.ConversationStore ?? throw new ArgumentNullException(nameof(config)),
+            config.ConversationStore,
             config.StateStorage,
             config.Tools,
             config.ModelConfig,
@@ -119,7 +119,7 @@ public partial class ReActAgent<T> : AgentBase<T>
             if (!hasToolCalls)
             {
                 Logger.LogAgentInfo("ReActAgent", "No tool calls detected.", runtime);
-                yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
+                yield return CreateStepFinished(runtime.Iteration, runtime.IterationUsage);
 
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))

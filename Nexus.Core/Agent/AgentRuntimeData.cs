@@ -45,6 +45,8 @@ public class AgentRuntimeData
     public IReadOnlyList<(string Id, string Name, string Arguments, string MessageId)> ToolCallsInThisIteration
         => _toolCallsInThisIteration;
 
+    public LlmUsage? IterationUsage { get; private set; }
+    
     /// <summary>
     /// Accumulated token usage across all LLM calls in this run.
     /// </summary>
@@ -263,6 +265,7 @@ public class AgentRuntimeData
         _textMessage.Reset();
         _reasoningMessage.Reset();
         _toolCallsInThisIteration.Clear();
+        IterationUsage = null;
     }
 
     // ── Usage tracking ──
@@ -274,7 +277,9 @@ public class AgentRuntimeData
     public void TrackUsage(LlmUsage? usage)
     {
         if (usage == null) return;
-
+        IterationUsage = IterationUsage == null
+            ? usage
+            : IterationUsage + usage;
         TotalUsage = TotalUsage == null
             ? usage
             : TotalUsage + usage;

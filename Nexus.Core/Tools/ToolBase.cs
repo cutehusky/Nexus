@@ -34,15 +34,16 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter
     /// </summary>
     /// <param name="parameters">The deserialized strongly-typed parameters.</param>
     /// <param name="runtimeData">The runtime data for the current agent execution.</param>
+    /// <param name="toolCallId">The unique identifier of the tool call, used to correlate interrupts with the originating LLM request.</param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>A <see cref="ToolResult"/> containing the execution result.</returns>
-    public abstract Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default);
+    public abstract Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Executes the tool by first deserializing the JSON <paramref name="parameters"/>
-    /// string to <typeparamref name="T"/>, then calling <see cref="ExecuteAsync(T, AgentRuntimeData, CancellationToken)"/>.
+    /// string to <typeparamref name="T"/>, then calling <see cref="ExecuteAsync(T, AgentRuntimeData, string, CancellationToken)"/>.
     /// </summary>
-    public async Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public async Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -56,7 +57,7 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter
                 parsed = JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
             }
 
-            return await ExecuteAsync(parsed ?? Activator.CreateInstance<T>(), runtimeData, cancellationToken);
+            return await ExecuteAsync(parsed ?? Activator.CreateInstance<T>(), runtimeData, toolCallId, cancellationToken);
         }
         catch (JsonException ex)
         {

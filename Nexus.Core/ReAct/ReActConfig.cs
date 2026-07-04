@@ -25,9 +25,10 @@ public record ReActConfig : AgentConfig
     public ToolCollection Tools { get; init; } = new();
 
     /// <summary>
-    /// The conversation store for persisting and retrieving message history.
+    /// Optional conversation store for persisting and retrieving message history.
+    /// When not set, an in-memory store (<see cref="InMemoryConversation"/>) is used by default.
     /// </summary>
-    public IConversation ConversationStore { get; init; } = null!;
+    public IConversation? ConversationStore { get; init; }
 
     /// <summary>
     /// Optional state storage for persisting and retrieving agent state snapshots.

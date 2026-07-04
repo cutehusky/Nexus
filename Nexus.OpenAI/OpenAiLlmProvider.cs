@@ -273,21 +273,21 @@ public class OpenAiLlmProvider : ILlmProvider
                 var assistantMsg = new AssistantChatMessage(turnToolCalls);
                 if (!string.IsNullOrEmpty(content))
                 {
-                    // assistantMsg.Content.Add(ChatMessageContentPart.CreateTextPart(content));
-#pragma warning disable SCME0001
-                    assistantMsg.Patch.Set("$.content"u8, content);
-#pragma warning restore SCME0001
+                    assistantMsg.Content.Add(ChatMessageContentPart.CreateTextPart(content));
+// #pragma warning disable SCME0001
+//                     assistantMsg.Patch.Set("$.content"u8, content);
+// #pragma warning restore SCME0001
                 }
                 msg = assistantMsg;
             }
             else
             {
-                // msg = ChatMessage.CreateAssistantMessage(content);
-                var assistantMsg = new AssistantChatMessage();
-#pragma warning disable SCME0001
-                assistantMsg.Patch.Set("$.content"u8, content);
-#pragma warning restore SCME0001
-                msg = assistantMsg;
+                msg = ChatMessage.CreateAssistantMessage(content);
+//                 var assistantMsg = new AssistantChatMessage();
+// #pragma warning disable SCME0001
+//                 assistantMsg.Patch.Set("$.content"u8, content);
+// #pragma warning restore SCME0001
+//                 msg = assistantMsg;
             }
 
             if (!string.IsNullOrEmpty(reasoning))

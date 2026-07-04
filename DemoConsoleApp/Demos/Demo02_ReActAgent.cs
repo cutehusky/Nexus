@@ -20,8 +20,6 @@ public static class Demo02_ReActAgent
         Console.WriteLine("+---------------------------------------------+");
         Console.WriteLine();
 
-        var conversationStore = new InMemoryConversation();
-
         var modelConfig = new ModelConfig
         {
             Model = model,
@@ -33,7 +31,6 @@ public static class Demo02_ReActAgent
         {
             LlmProvider = provider,
             Tools = new ToolCollection(),
-            ConversationStore = conversationStore,
             ModelConfig = modelConfig,
             MaxIterations = 3,
             SystemPrompt = "You are a helpful AI assistant. Be concise and accurate.",

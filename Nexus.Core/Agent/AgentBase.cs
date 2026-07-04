@@ -76,7 +76,7 @@ public abstract class AgentBase<T> : IAgent<T>
         string id,
         string name,
         ILogger? logger,
-        IConversation conversationStore,
+        IConversation? conversationStore,
         IStateStorage? stateStorage,
         ToolCollection? tools,
         ModelConfig? modelConfig,
@@ -85,8 +85,8 @@ public abstract class AgentBase<T> : IAgent<T>
         Id = id ?? throw new ArgumentNullException(nameof(id));
         Name = name ?? throw new ArgumentNullException(nameof(name));
         Logger = logger ?? NullLogger.Instance;
-        ConversationStore = conversationStore ?? throw new ArgumentNullException(nameof(conversationStore));
-        StateStorage = stateStorage ?? NullStateStorage.Instance;
+        ConversationStore = conversationStore ?? new InMemoryConversation();
+        StateStorage = stateStorage ?? new InMemoryStateStorage();
         Tools = tools ?? new ToolCollection();
         ModelConfig = modelConfig;
         IncludeSystemPromptEachRequest = includeSystemPromptEachRequest;
@@ -563,29 +563,5 @@ public abstract class AgentBase<T> : IAgent<T>
 
         result = default;
         return false;
-    }
-}
-
-/// <summary>
-/// A no-op implementation of <see cref="IStateStorage"/> used as default when
-/// no state storage is configured. All operations are no-ops.
-/// </summary>
-public class NullStateStorage : IStateStorage
-{
-    public static readonly NullStateStorage Instance = new();
-
-    public Task<AgentRunSnapshot> GetOrCreateSnapshotAsync(string threadId)
-    {
-        return Task.FromResult(new AgentRunSnapshot { ThreadId = threadId });
-    }
-
-    public Task<AgentRunSnapshot?> GetSnapshotAsync(string threadId)
-    {
-        return Task.FromResult<AgentRunSnapshot?>(null);
-    }
-
-    public Task SaveSnapshotAsync(string threadId, AgentRunSnapshot snapshot)
-    {
-        return Task.CompletedTask;
     }
 }

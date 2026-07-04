@@ -37,7 +37,6 @@ public static class Demo03_ToolCall
         {
             LlmProvider = provider,
             Tools = toolCollection,
-            ConversationStore = new InMemoryConversation(),
             ModelConfig = toolModelConfig,
             MaxIterations = 5,
             SystemPrompt =
@@ -82,7 +81,7 @@ internal sealed class GetCurrentTimeTool : ToolBase<EmptyParameters>
     public override string Name => "get_current_time";
     public override string Description => "Returns the current UTC date and time.";
 
-    public override Task<ToolResult> ExecuteAsync(EmptyParameters parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public override Task<ToolResult> ExecuteAsync(EmptyParameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
         var result = ToolResult.FromSuccess(now.ToString("yyyy-MM-dd HH:mm:ss UTC"));
@@ -131,7 +130,7 @@ internal sealed class ManualGetCurrentTimeTool : ManualToolBase<ManualEmptyParam
     public override string Name => "manual_get_current_time";
     public override string Description => "Returns the current UTC date and time.";
 
-    public override Task<ToolResult> ExecuteAsync(ManualEmptyParameters parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public override Task<ToolResult> ExecuteAsync(ManualEmptyParameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
         return Task.FromResult(ToolResult.FromSuccess(now.ToString("yyyy-MM-dd HH:mm:ss UTC")));
@@ -171,7 +170,7 @@ internal sealed class ManualCalculateTool : ManualToolBase<ManualCalculateParame
     public override string Name => "manual_calculate";
     public override string Description => "Performs arithmetic. Provide an expression like '2 + 2' or '(150 * 3.14) / 100'.";
 
-    public override Task<ToolResult> ExecuteAsync(ManualCalculateParameters parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public override Task<ToolResult> ExecuteAsync(ManualCalculateParameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -204,7 +203,7 @@ internal sealed class CalculateTool : ToolBase<CalculateParameters>
     public override string Name => "calculate";
     public override string Description => "Performs arithmetic. Provide an expression like '2 + 2' or '(150 * 3.14) / 100'.";
 
-    public override Task<ToolResult> ExecuteAsync(CalculateParameters parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public override Task<ToolResult> ExecuteAsync(CalculateParameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -282,7 +281,7 @@ internal sealed class CreateUserTool : ToolBase<CreateUserParams>
     public override string Name => "create_user";
     public override string Description => "Creates a user profile with name, email, age, nested address, and tags.";
 
-    public override Task<ToolResult> ExecuteAsync(CreateUserParams parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public override Task<ToolResult> ExecuteAsync(CreateUserParams parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         var lines = new List<string>
         {
@@ -369,7 +368,7 @@ internal sealed class ManualCreateUserTool : ManualToolBase<ManualCreateUserPara
     public override string Name => "manual_create_user";
     public override string Description => "Creates a user profile with name, email, age, nested address, and tags.";
 
-    public override Task<ToolResult> ExecuteAsync(ManualCreateUserParams parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public override Task<ToolResult> ExecuteAsync(ManualCreateUserParams parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         var lines = new List<string>
         {

@@ -35,7 +35,6 @@ public static class Demo04_StructuredOutput
         {
             LlmProvider = provider,
             Tools = new ToolCollection(),
-            ConversationStore = new InMemoryConversation(),
             ModelConfig = structModelConfig,
             MaxIterations = 3,
             SystemPrompt =

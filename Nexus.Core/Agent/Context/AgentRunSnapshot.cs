@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Nexus.Core.Agent.Messages;
 
 namespace Nexus.Core.Agent.Context;
 
@@ -25,11 +24,6 @@ public class AgentRunSnapshot
     /// Optional parent run ID for branching/time travel.
     /// </summary>
     public string? ParentRunId { get; set; }
-
-    /// <summary>
-    /// The new messages in the conversation at the time of this snapshot.
-    /// </summary>
-    public IEnumerable<IMessage>? Messages { get; set; }
 
     /// <summary>
     /// Contains the interrupts that caused the previous run to pause.

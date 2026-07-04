@@ -27,9 +27,10 @@ public interface ITool
     /// </summary>
     /// <param name="parameters">The JSON-serialized parameters for the tool invocation.</param>
     /// <param name="runtimeData">The runtime data for the current agent execution, providing access to messages, state, and other context.</param>
+    /// <param name="toolCallId">The unique identifier of the tool call, used to correlate interrupts with the originating LLM request.</param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>A <see cref="ToolResult"/> containing the execution result.</returns>
-    Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default);
+    Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Converts this tool to an <see cref="LlmToolDefinition"/> for inclusion in LLM requests.
@@ -50,7 +51,8 @@ public interface ITool<T> : ITool where T : IToolParameter
     /// </summary>
     /// <param name="parameters">The deserialized parameters for the tool invocation.</param>
     /// <param name="runtimeData">The runtime data for the current agent execution.</param>
+    /// <param name="toolCallId">The unique identifier of the tool call, used to correlate interrupts with the originating LLM request.</param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>A <see cref="ToolResult"/> containing the execution result.</returns>
-    Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default);
+    Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 }

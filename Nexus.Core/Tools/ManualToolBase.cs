@@ -72,23 +72,24 @@ public abstract class ManualToolBase<T> : ITool<T> where T : IManualToolParamete
     /// </summary>
     /// <param name="parameters">The deserialized strongly-typed parameters.</param>
     /// <param name="runtimeData">The runtime data for the current agent execution.</param>
+    /// <param name="toolCallId">The unique identifier of the tool call, used to correlate interrupts with the originating LLM request.</param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>A <see cref="ToolResult"/> containing the execution result.</returns>
-    public abstract Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default);
+    public abstract Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Executes the tool by first deserializing the JSON <paramref name="parameters"/>
     /// string to <typeparamref name="T"/>, then calling
-    /// <see cref="ExecuteAsync(T, AgentRuntimeData, CancellationToken)"/>.
+    /// <see cref="ExecuteAsync(T, AgentRuntimeData, string, CancellationToken)"/>.
     /// Uses <see cref="JsonSerializer.Deserialize{T}(string, JsonSerializerOptions?)"/>
     /// which is compatible with source-generated serializers in AOT scenarios.
     /// </summary>
     /// <remarks>
     /// When the parameters string is null or empty, <c>default(T)</c> is passed
-    /// to the typed <see cref="ExecuteAsync(T, AgentRuntimeData, CancellationToken)"/>.
+    /// to the typed <see cref="ExecuteAsync(T, AgentRuntimeData, string, CancellationToken)"/>.
     /// No <c>Activator.CreateInstance</c> is used.
     /// </remarks>
-    public Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, CancellationToken cancellationToken = default)
+    public Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -102,7 +103,7 @@ public abstract class ManualToolBase<T> : ITool<T> where T : IManualToolParamete
                 parsed = JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
             }
 
-            return ExecuteAsync(parsed!, runtimeData, cancellationToken);
+            return ExecuteAsync(parsed!, runtimeData, toolCallId, cancellationToken);
         }
         catch (JsonException ex)
         {
