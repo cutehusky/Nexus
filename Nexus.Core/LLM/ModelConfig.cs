@@ -135,10 +135,15 @@ public class ModelConfig
     /// Maps this <see cref="ModelConfig"/> to an <see cref="LlmRequest"/>,
     /// using the provided messages, tools, and system prompt.
     /// </summary>
+    /// <param name="messages">The conversation messages.</param>
+    /// <param name="tools">Optional tool definitions for function calling.</param>
+    /// <param name="systemPrompt">Optional system prompt override.</param>
+    /// <param name="traceId">Optional trace identifier for correlating log entries.</param>
     public LlmRequest ToLlmRequest(
         IReadOnlyList<IMessage> messages,
         IReadOnlyList<LlmToolDefinition>? tools,
-        string? systemPrompt = null)
+        string? systemPrompt = null,
+        string? traceId = null)
     {
         return new LlmRequest
         {
@@ -177,6 +182,7 @@ public class ModelConfig
             Metadata = Metadata,
 
             SystemPrompt = systemPrompt,
+            TraceId = traceId,
         };
     }
 }

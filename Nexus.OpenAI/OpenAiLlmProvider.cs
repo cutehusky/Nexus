@@ -10,7 +10,8 @@ using Nexus.Core.LLM;
 using OpenAI;
 using OpenAI.Chat;
 using System.ClientModel; // For ApiKeyCredential
-using System.ClientModel.Primitives; 
+using System.ClientModel.Primitives;
+using Nexus.Core.Logger;
 
 namespace Nexus.OpenAI;
 
@@ -24,7 +25,7 @@ public class OpenAiLlmProvider : ILlmProvider
 {
     private readonly OpenAIClient _client;
     private readonly string _defaultModel;
-    private readonly ILlmLogger _logger;
+    private readonly ILogger _logger;
 
     /// <inheritdoc />
     public string ProviderName => "OpenAI";
@@ -40,10 +41,10 @@ public class OpenAiLlmProvider : ILlmProvider
         string apiKey,
         string defaultModel = "gpt-4o",
         OpenAIClientOptions? options = null,
-        ILlmLogger? logger = null)
+        ILogger? logger = null)
     {
         _defaultModel = defaultModel;
-        _logger = logger ?? NullLlmLogger.Instance;
+        _logger = logger ?? NullLogger.Instance;
         var credential = new ApiKeyCredential(apiKey);
         _client = new OpenAIClient(credential, options);
     }
@@ -59,10 +60,10 @@ public class OpenAiLlmProvider : ILlmProvider
         string apiKey,
         Uri endpoint,
         string defaultModel = "gpt-4o",
-        ILlmLogger? logger = null)
+        ILogger? logger = null)
     {
         _defaultModel = defaultModel;
-        _logger = logger ?? NullLlmLogger.Instance;
+        _logger = logger ?? NullLogger.Instance;
         var credential = new ApiKeyCredential(apiKey);
         var options = new OpenAIClientOptions { Endpoint = endpoint };
         _client = new OpenAIClient(credential, options);
@@ -82,15 +83,23 @@ public class OpenAiLlmProvider : ILlmProvider
         LlmRequest request,
         CancellationToken cancellationToken = default)
     {
-        _logger.LogInfo("OpenAI", "CompleteAsync starting");
+        var traceId = request.TraceId;
+        var model = request.Model ?? _defaultModel;
+        _logger.LogTrace("OpenAI", $"CompleteAsync starting — model={model}, messages={request.Messages.Count}, tools={request.Tools?.Count ?? 0}", traceId);
+        
         var messages = MapMessages(request);
+        DebugRequestMessages(messages, _logger, traceId);
         var options = BuildOptions(request);
+        DebugOptions(options, _logger, traceId);
+        
         var chatClient = GetChatClient(request);
 
         var response = await chatClient.CompleteChatAsync(messages, options, cancellationToken);
         var chatCompletion = response.Value;
 
-        _logger.LogInfo("OpenAI", $"CompleteAsync finished. FinishReason={chatCompletion.FinishReason}, ToolCalls={chatCompletion.ToolCalls?.Count ?? 0}");
+        var usage = MapUsage(chatCompletion.Usage);
+        var usageStr = usage != null ? usage.ToString() : "usage=N/A";
+        _logger.LogTrace("OpenAI", $"CompleteAsync finished — model={chatCompletion.Model}, finishReason={chatCompletion.FinishReason}, toolCalls={chatCompletion.ToolCalls?.Count ?? 0}, {usageStr}", traceId);
         return MapResponse(chatCompletion);
     }
 
@@ -99,9 +108,15 @@ public class OpenAiLlmProvider : ILlmProvider
         LlmRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        _logger.LogInfo("OpenAI", "StreamAsync starting");
+        var traceId = request.TraceId;
+        var model = request.Model ?? _defaultModel;
+        _logger.LogTrace("OpenAI", $"StreamAsync starting — model={model}, messages={request.Messages.Count}, tools={(request.Tools?.Count ?? 0)}", traceId);
+        
         var messages = MapMessages(request);
+        DebugRequestMessages(messages, _logger, traceId);
         var options = BuildOptions(request);
+        DebugOptions(options, _logger, traceId);
+        
         var chatClient = GetChatClient(request);
 
         var index = 0;
@@ -116,11 +131,11 @@ public class OpenAiLlmProvider : ILlmProvider
                 && !string.IsNullOrEmpty(reasoningChunk))
 #pragma warning restore SCME0001
             {
-                _logger.LogReasoningDelta("OpenAI", reasoningChunk, reasoningChunk.Length);
                 yield return new ReasoningDeltaEvent
                 {
                     ReasoningDelta = reasoningChunk,
-                    Index = index++
+                    Index = index++,
+                    TraceId = traceId
                 };
             }
 
@@ -131,11 +146,11 @@ public class OpenAiLlmProvider : ILlmProvider
                 {
                     if (!string.IsNullOrEmpty(part.Text))
                     {
-                        _logger.LogTextDelta("OpenAI", part.Text, part.Text.Length);
                         yield return new TextDeltaEvent
                         {
                             ContentDelta = part.Text,
-                            Index = index++
+                            Index = index++,
+                            TraceId = traceId
                         };
                     }
                 }
@@ -157,16 +172,12 @@ public class OpenAiLlmProvider : ILlmProvider
                             new System.Text.StringBuilder()
                         );
 
-                        _logger.LogToolCallStarted(
-                            "OpenAI",
-                            toolCallUpdate.ToolCallId ?? string.Empty,
-                            toolCallUpdate.FunctionName ?? string.Empty);
-
                         yield return new ToolCallStartedEvent
                         {
                             ToolCallId = toolCallUpdate.ToolCallId ?? string.Empty,
                             FunctionName = toolCallUpdate.FunctionName ?? string.Empty,
-                            Index = index++
+                            Index = index++,
+                            TraceId = traceId
                         };
                     }
 
@@ -179,12 +190,12 @@ public class OpenAiLlmProvider : ILlmProvider
                         // Store back the updated tuple
                         streamedToolCalls[toolCallIndex] = existing;
 
-                        _logger.LogToolCallArguments("OpenAI", existing.Id, argsDelta);
                         yield return new ToolCallArgumentsEvent
                         {
                             ToolCallId = existing.Id,
                             ArgumentsDelta = argsDelta,
-                            Index = index++
+                            Index = index++,
+                            TraceId = traceId
                         };
                     }
                 }
@@ -200,31 +211,31 @@ public class OpenAiLlmProvider : ILlmProvider
                 {
                     if (!string.IsNullOrEmpty(toolCall.Name))
                     {
-                        _logger.LogToolCallFinished("OpenAI", toolCall.Id, toolCall.Name, toolCall.ArgsBuilder.ToString());
                         yield return new ToolCallFinishedEvent
                         {
                             ToolCallId = toolCall.Id,
                             FunctionName = toolCall.Name,
                             Arguments = toolCall.ArgsBuilder.ToString(),
-                            Index = index++
+                            Index = index++,
+                            TraceId = traceId
                         };
                     }
                 }
 
                 var usage = MapUsage(update.Usage);
 
-                _logger.LogStreamCompleted("OpenAI", finishReason, usage);
                 yield return new StreamCompletedEvent
                 {
                     FinishReason = finishReason,
                     Usage = usage,
                     SystemFingerprint = update.SystemFingerprint,
-                    Index = index++
+                    Index = index++,
+                    TraceId = traceId
                 };
             }
         }
 
-        _logger.LogInfo("OpenAI", "StreamAsync completed");
+        _logger.LogTrace("OpenAI", $"StreamAsync completed — totalEvents={index}", traceId);
     }
 
     /// <summary>
@@ -380,32 +391,41 @@ public class OpenAiLlmProvider : ILlmProvider
 
         // Flush any remaining assistant turn at end of messages
         FlushTurn();
+        return messages;
+    }
 
-        Console.WriteLine("\n====================== [DEBUG OUTBOUND JSON] ======================");
-        for (int i = 0; i < messages.Count; i++)
+    private static void DebugRequestMessages(IReadOnlyList<ChatMessage> messages, ILogger logger, string? traceId = null)
+    {
+        for (var i = 0; i < messages.Count; i++)
         {
             var msg = messages[i];
+            var optionsFormat = ModelReaderWriterOptions.Json;
             try
             {
-                ModelReaderWriterOptions optionsFormat = 
-                    ModelReaderWriterOptions.Json;
-                
-                BinaryData rawBytes = ModelReaderWriter.Write(msg, optionsFormat);
-                
-                string jsonString = rawBytes.ToString();
-                
-                Console.WriteLine($"[Message #{i}]");
-                Console.WriteLine(jsonString);
-                Console.WriteLine(new string('-', 60));
+                var rawBytes = ModelReaderWriter.Write(msg, optionsFormat);
+                var jsonString = rawBytes.ToString();
+                logger.LogTrace("OpenAI", $"[Request Message #{i}] {jsonString}", traceId);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[Message #{i}] Failed to serialize: {ex.Message}");
+                logger.LogError("OpenAI", $"[Request Message #{i}] Failed to serialize", ex, traceId);
             }
         }
-        Console.WriteLine("=========================================================================\n");
-
-        return messages;
+    }
+    
+    private static void DebugOptions(ChatCompletionOptions options, ILogger logger, string? traceId = null)
+    {
+        var optionsFormat = ModelReaderWriterOptions.Json;
+        try
+        {
+            var rawBytes = ModelReaderWriter.Write(options, optionsFormat);
+            var jsonString = rawBytes.ToString();
+            logger.LogTrace("OpenAI", $"[Request Options] {jsonString}", traceId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("OpenAI", $"[Request Options] Failed to serialize", ex, traceId);
+        }
     }
 
     /// <summary>
@@ -558,10 +578,20 @@ public class OpenAiLlmProvider : ILlmProvider
             FunctionArguments = tc.FunctionArguments?.ToString() ?? "{}"
         }).ToList();
 
+        string? reasoningContent = null;
+#pragma warning disable SCME0001
+        if (response.Patch.TryGetValue("$.choices[0].reasoning_content"u8, out string? reasoningChunk)
+            && !string.IsNullOrEmpty(reasoningChunk))
+#pragma warning restore SCME0001
+        {
+            reasoningContent = reasoningChunk;
+        }
+
         var usage = MapUsage(response.Usage);
         return new LlmResponse
         {
             Content = response.Content?.FirstOrDefault()?.Text,
+            Reasoning = reasoningContent,
             FinishReason = MapFinishReason(response.FinishReason),
             ToolCalls = toolCalls,
             Usage = usage,
@@ -658,10 +688,8 @@ public class OpenAiLlmProvider : ILlmProvider
         }
 
         int inputAudioTokens = openAiUsage.InputTokenDetails?.AudioTokenCount ?? 0;
-        int outAudioTokens = openAiUsage.OutputTokenDetails?.AudioTokenCount ?? 0;
+        int outputAudioTokens = openAiUsage.OutputTokenDetails?.AudioTokenCount ?? 0;
         
-        Console.WriteLine($"[DEBUG] Usage: InputTokens={inputTokens}, InputCacheHitTokens={inputCacheHitTokens}, InputCacheMissTokens={inputCacheMissToken}, OutputTokens={outputTokens}, InputAudioTokens={inputAudioTokens}, OutputAudioTokens={outAudioTokens}, ReasoningTokens={reasoningTokens}");
-
         return new LlmUsage
         {
             Requests = 1,
@@ -672,7 +700,7 @@ public class OpenAiLlmProvider : ILlmProvider
             InputAudioTokens = inputAudioTokens,
             InputAudioCacheHitToken = 0,
             InputAudioCacheMissToken = 0,
-            OutputAudioTokens = outAudioTokens,
+            OutputAudioTokens = outputAudioTokens,
             ReasoningTokens = reasoningTokens,
         };
     }

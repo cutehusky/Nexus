@@ -1,6 +1,7 @@
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Context;
 using Nexus.Core.LLM;
+using Nexus.Core.Logger;
 using Nexus.Core.Tools;
 
 namespace Nexus.Core.ReAct;
@@ -40,7 +41,7 @@ public record ReActConfig : AgentConfig
     /// When set, all streaming events, tool calls, and lifecycle events
     /// will be logged via this interface. Defaults to a no-op logger.
     /// </summary>
-    public ILlmLogger? Logger { get; init; }
+    public ILogger? Logger { get; init; }
 
     /// <summary>
     /// Model configuration governing how the LLM generates responses.

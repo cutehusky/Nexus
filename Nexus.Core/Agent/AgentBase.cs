@@ -8,6 +8,7 @@ using Nexus.Core.Agent.Context;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
+using Nexus.Core.Logger;
 using Nexus.Core.Tools;
 
 namespace Nexus.Core.Agent;
@@ -38,7 +39,7 @@ public abstract class AgentBase<T> : IAgent<T>
     };
 
     /// <summary>Diagnostic logger for agent operations.</summary>
-    protected ILlmLogger Logger { get; }
+    protected ILogger Logger { get; }
 
     /// <summary>Conversation store for persisting/retrieving message history.</summary>
     protected IConversation ConversationStore { get; }
@@ -74,7 +75,7 @@ public abstract class AgentBase<T> : IAgent<T>
     protected AgentBase(
         string id,
         string name,
-        ILlmLogger? logger,
+        ILogger? logger,
         IConversation conversationStore,
         IStateStorage? stateStorage,
         ToolCollection? tools,
@@ -83,7 +84,7 @@ public abstract class AgentBase<T> : IAgent<T>
     {
         Id = id ?? throw new ArgumentNullException(nameof(id));
         Name = name ?? throw new ArgumentNullException(nameof(name));
-        Logger = logger ?? NullLlmLogger.Instance;
+        Logger = logger ?? NullLogger.Instance;
         ConversationStore = conversationStore ?? throw new ArgumentNullException(nameof(conversationStore));
         StateStorage = stateStorage ?? NullStateStorage.Instance;
         Tools = tools ?? new ToolCollection();
@@ -99,7 +100,7 @@ public abstract class AgentBase<T> : IAgent<T>
         AgentRunInput input,
         CancellationToken cancellationToken = default)
     {
-        Logger.LogInfo(GetType().Name, $"ExecuteAsync starting — threadId={threadId}, runId={input.RunId}");
+        Logger.LogInfo(GetType().Name, $"Starting agent execution for thread '{threadId}' with run ID '{input.RunId}'. (runId={input.RunId})");
 
         try
         {
@@ -132,10 +133,7 @@ public abstract class AgentBase<T> : IAgent<T>
             {
                 errorMessage = "Agent execution completed without a final result.";
             }
-
-            var outcomeDescription = outcome?.Type ?? "none";
-            Logger.LogInfo(GetType().Name, $"ExecuteAsync completed — success={success}, outcome={outcomeDescription}");
-
+            
             return new AgentResult<T>
             {
                 Result = output,
@@ -146,7 +144,7 @@ public abstract class AgentBase<T> : IAgent<T>
         }
         catch (OperationCanceledException)
         {
-            Logger.LogInfo(GetType().Name, "ExecuteAsync cancelled");
+            Logger.LogError(GetType().Name, $"Agent execution was cancelled. (runId={input.RunId})");
             return new AgentResult<T>
             {
                 Success = false,
@@ -155,7 +153,7 @@ public abstract class AgentBase<T> : IAgent<T>
         }
         catch (Exception ex)
         {
-            Logger.LogInfo(GetType().Name, $"ExecuteAsync failed: {ex.Message}");
+            Logger.LogError(GetType().Name, $"Agent execution failed: {ex.Message}. (runId={input.RunId})");
             return new AgentResult<T>
             {
                 Success = false,
@@ -170,15 +168,25 @@ public abstract class AgentBase<T> : IAgent<T>
         AgentRunInput input,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        // Generate a unique trace ID for correlating all log entries in this run
+        var traceId = Guid.NewGuid().ToString("N")[..12];
+
         var runtime = new AgentRuntimeData
         {
             ThreadId = threadId,
             RunId = input.RunId,
+            TraceId = traceId,
         };
-   
-        await foreach (var evt in StreamAsyncCore(threadId, input, runtime, cancellationToken))
+    
+        var loggedStream = Logger.LogAgentStream(
+            GetType().Name,
+            StreamAsyncCore(threadId, input, runtime, cancellationToken),
+            runtime,
+            cancellationToken);
+
+        await foreach (var evt in loggedStream)
         {
-            if ((evt is RunFinished<T> or RunError) && Config.EmitSnapshots)
+            if (evt is RunFinished<T> or RunError && Config.EmitSnapshots)
             {
                 foreach (var e in YieldSnapshotEvents(runtime))
                     yield return e;
@@ -244,7 +252,7 @@ public abstract class AgentBase<T> : IAgent<T>
     /// Builds an <see cref="LlmRequest"/> from the current message list and configuration.
     /// Delegates model-level settings to <see cref="ModelConfig.ToLlmRequest"/>.
     /// </summary>
-    protected LlmRequest BuildLlmRequest(IReadOnlyList<IMessage> messages, bool isFirstRequest)
+    protected LlmRequest BuildLlmRequest(IReadOnlyList<IMessage> messages, bool isFirstRequest, string? traceId = null)
     {
         var tools = Tools.Count > 0 ? Tools.ToToolDefinitions() : null;
         var systemPrompt = isFirstRequest || IncludeSystemPromptEachRequest
@@ -255,7 +263,8 @@ public abstract class AgentBase<T> : IAgent<T>
         return modelConfig.ToLlmRequest(
             messages,
             tools,
-            systemPrompt);
+            systemPrompt,
+            traceId);
     }
 
     // ── JSON output deserialization ──

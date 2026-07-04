@@ -51,7 +51,7 @@ public class Utils
 
         if (agentEvent is StepFinished stepFinished)
         {
-            Console.WriteLine($"\n[StepFinished] name={stepFinished.StepName}");
+            Console.WriteLine($"\n[StepFinished] name={stepFinished.StepName}, usage={stepFinished.Usage?.ToString() ?? "N/A"} tokens");
             return;
         }
 
@@ -177,7 +177,7 @@ public class Utils
         {
             if (stateSnapshot.Snapshot != null)
             {
-                Console.WriteLine($"[StateSnapshot] keys={string.Join(", ", stateSnapshot.Snapshot.Variables.Keys)} Usage={stateSnapshot.Snapshot.TotalUsage}");
+                Console.WriteLine($"[StateSnapshot] keys={string.Join(", ", stateSnapshot.Snapshot.Variables.Keys)} Usage={stateSnapshot.Snapshot.TotalUsage?.ToString() ?? "N/A"} tokens");
             }
 
             return;
@@ -324,54 +324,3 @@ public class Utils
     }
 }
 
-
-// ============================================================
-// Supporting types (must follow all top-level statements)
-// ============================================================
-
-/// <summary>
-/// Console-based ILlmLogger that writes structured logs to stderr.
-/// </summary>
-internal sealed class ConsoleLlmLogger : ILlmLogger
-{
-    private static void Write(string category, string level, string message)
-    {
-        // Console.Error.WriteLine($"[{category}] [{level}] {message}");
-    }
-
-    public void LogInfo(string category, string message)
-        => Write(category, "INFO", message);
-
-    public void LogWarning(string category, string message)
-        => Write(category, "WARN", message);
-
-    public void LogReasoningDelta(string category, string delta, int length)
-    {
-        var preview = length > 80 ? delta[..80] + "..." : delta;
-        Write(category, "REASONING", $"{length} chars: {preview}");
-    }
-
-    public void LogTextDelta(string category, string delta, int length)
-    {
-        var preview = length > 80 ? delta[..80] + "..." : delta;
-        Write(category, "TEXT", $"{length} chars: {preview}");
-    }
-
-    public void LogToolCallStarted(string category, string toolCallId, string functionName)
-        => Write(category, "TOOL_START", $"toolCallId={toolCallId}, function={functionName}");
-
-    public void LogToolCallArguments(string category, string toolCallId, string argumentsDelta)
-        => Write(category, "TOOL_ARGS", $"toolCallId={toolCallId}, deltaLength={argumentsDelta.Length}");
-
-    public void LogToolCallFinished(string category, string toolCallId, string functionName, string fullArguments)
-        => Write(category, "TOOL_FINISH", $"toolCallId={toolCallId}, function={functionName}, argsLength={fullArguments.Length}");
-
-    public void LogStreamCompleted(string category, string? finishReason, LlmUsage? usage)
-    {
-        var usageStr = usage != null ? $", tokensIn={usage.InputTokens}, tokensOut={usage.OutputTokens}" : "";
-        Write(category, "STREAM_END", $"finishReason={finishReason}{usageStr}");
-    }
-
-    public void LogAgentEvent(string category, string eventType, string details)
-        => Write(category, $"AGENT:{eventType}", details);
-}

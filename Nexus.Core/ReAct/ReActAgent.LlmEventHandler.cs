@@ -22,7 +22,6 @@ public partial class ReActAgent<T>
             yield return CreateReasoningMessageStart(currentMsgId);
         }
 
-        Logger.LogReasoningDelta("ReActAgent", reasoningEvent.ReasoningDelta, reasoningEvent.ReasoningDelta.Length);
         runtime.AppendReasoningDelta(reasoningEvent.ReasoningDelta);
         yield return CreateReasoningMessageChunk(
             currentMsgId,
@@ -42,7 +41,6 @@ public partial class ReActAgent<T>
         {
             yield return CreateTextMessageStart(currentMsgId);
         }
-        Logger.LogTextDelta("ReActAgent", textEvent.ContentDelta, textEvent.ContentDelta.Length);
         runtime.AppendTextDelta(textEvent.ContentDelta);
         yield return CreateTextMessageChunk(
             currentMsgId,
@@ -51,26 +49,22 @@ public partial class ReActAgent<T>
 
     private IEnumerable<IEvent> HandleToolCallStartedEvent(ToolCallStartedEvent tcStarted)
     {
-        Logger.LogToolCallStarted("ReActAgent", tcStarted.ToolCallId, tcStarted.FunctionName);
         yield return CreateToolCallStart(tcStarted.ToolCallId, tcStarted.FunctionName);
     }
 
     private IEnumerable<IEvent> HandleToolCallArgumentsEvent(ToolCallArgumentsEvent tcArgs)
     {
-        Logger.LogToolCallArguments("ReActAgent", tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
         yield return CreateToolCallArgs(tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
     }
 
     private IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, AgentRuntimeData runtime)
     {
-        Logger.LogToolCallFinished("ReActAgent", tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
         runtime.RegisterToolCall(tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
         yield return CreateToolCallEnd(tcFinished.ToolCallId);
     }
 
     private IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, AgentRuntimeData runtime)
     {
-        Logger.LogStreamCompleted("ReActAgent", completed.FinishReason, completed.Usage);
         runtime.TrackUsage(completed.Usage);
 
         // Flush any remaining text content

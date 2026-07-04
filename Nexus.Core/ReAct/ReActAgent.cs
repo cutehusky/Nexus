@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
+using Nexus.Core.Logger;
 using Nexus.Core.Tools;
 
 namespace Nexus.Core.ReAct;
@@ -68,11 +69,10 @@ public partial class ReActAgent<T> : AgentBase<T>
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        Logger.LogInfo("ReActAgent", $"StreamAsync starting — threadId={threadId}, runId={input.RunId}");
+        Logger.LogAgentInfo("ReActAgent", $"StreamAsync starting", runtime);
         await LoadContextAsync(threadId, input, runtime, cancellationToken);
         
         // Emit RunStarted at the beginning
-        Logger.LogAgentEvent("ReActAgent", "RunStarted", $"threadId={threadId}, runId={input.RunId}");
         yield return CreateRunStarted(threadId, input);
         
         // ── Resume from interrupt ──
@@ -100,12 +100,12 @@ public partial class ReActAgent<T> : AgentBase<T>
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            Logger.LogAgentEvent("ReActAgent", "StepStarted", $"iteration={runtime.Iteration}");
             yield return CreateStepStarted(runtime.Iteration);
 
-            var llmRequest = BuildLlmRequest(runtime.Messages, runtime.Iteration == 0 && input.ResolvedInterrupts is not { Count: > 0 });
+            var llmRequest = BuildLlmRequest(runtime.Messages, runtime.Iteration == 0 && input.ResolvedInterrupts is not { Count: > 0 }, runtime.TraceId);
 
-            await foreach (var streamEvent in _config.LlmProvider.StreamAsync(llmRequest, cancellationToken))
+            var loggedStream = Logger.LogLlmStream("ReActAgent", _config.LlmProvider.StreamAsync(llmRequest, cancellationToken), cancellationToken);
+            await foreach (var streamEvent in loggedStream)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 foreach (var e in HandleLlmStreamEvent(streamEvent, runtime))
@@ -118,18 +118,17 @@ public partial class ReActAgent<T> : AgentBase<T>
 
             if (!hasToolCalls)
             {
-                Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, finalText=true");
+                Logger.LogAgentInfo("ReActAgent", "No tool calls detected.", runtime);
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
 
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))
                 {
-                    Logger.LogAgentEvent("ReActAgent", "RunFinished", $"final result parsed successfully, type={typeof(T).Name}");
                     yield return CreateRunFinished("success", result, runtime.TotalUsage);
                 }
                 else
                 {
-                    Logger.LogAgentEvent("ReActAgent", "RunError", "parse_error — cannot parse final result");
+                    Logger.LogAgentInfo("ReActAgent", "Cannot parse final result from assistant messages.", runtime);
                     yield return CreateRunError("Cannot parse final result from assistant messages.", code: "parse_error", usage: runtime.TotalUsage);
                 }
                 yield break;
@@ -141,10 +140,9 @@ public partial class ReActAgent<T> : AgentBase<T>
             // ── Check for interrupt after tool execution ──
             if (runtime.StateSnapshot.PendingInterrupts is { Count: > 0 })
             {
-                Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, interrupted=true");
+                Logger.LogAgentInfo("ReActAgent", "Run interrupted after tool execution", runtime);
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
 
-                Logger.LogAgentEvent("ReActAgent", "RunFinished",  $"iteration={runtime.Iteration}, interrupted=true, pendingInterrupts={runtime.StateSnapshot.PendingInterrupts.Count}");
                 yield return CreateRunFinished(
                     "interrupt",
                     default,
@@ -153,12 +151,10 @@ public partial class ReActAgent<T> : AgentBase<T>
                 yield break;
             }
 
-            Logger.LogAgentEvent("ReActAgent", "StepFinished", $"iteration={runtime.Iteration}, toolCalls={runtime.ToolCallsInThisIteration.Count}");
             yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
         }
 
         // Fallback: max iterations reached without a final answer
-        Logger.LogAgentEvent("ReActAgent", "RunError", "maxIterations — no final answer");
         yield return CreateRunError("Maximum iterations reached without producing a final answer.", code: "max_iterations", usage: runtime.TotalUsage);
     }
 }

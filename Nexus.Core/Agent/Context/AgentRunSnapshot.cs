@@ -27,7 +27,7 @@ public class AgentRunSnapshot
     public string? ParentRunId { get; set; }
 
     /// <summary>
-    /// The messages in the conversation at the time of this snapshot.
+    /// The new messages in the conversation at the time of this snapshot.
     /// </summary>
     public IEnumerable<IMessage>? Messages { get; set; }
 

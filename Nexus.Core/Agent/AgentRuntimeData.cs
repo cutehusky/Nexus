@@ -71,6 +71,13 @@ public class AgentRuntimeData
     public string RunId { get; init; } = null!;
 
     /// <summary>
+    /// A unique trace identifier for correlating all log entries
+    /// associated with this agent run across the system.
+    /// Automatically generated at the start of each run.
+    /// </summary>
+    public string? TraceId { get; set; }
+
+    /// <summary>
     /// The state snapshot loaded at the start of the run.
     /// Contains key-value state data and any pending interrupt info
     /// from a previous interrupted run. Persisted via <see cref="IStateStorage"/>.

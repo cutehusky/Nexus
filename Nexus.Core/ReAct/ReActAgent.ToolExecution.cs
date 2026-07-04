@@ -5,7 +5,7 @@ using System.Threading;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
-using Nexus.Core.LLM;
+using Nexus.Core.Logger;
 using Nexus.Core.Tools;
 
 namespace Nexus.Core.ReAct;
@@ -28,18 +28,18 @@ public partial class ReActAgent<T>
             {
                 try
                 {
-                    Logger.LogAgentEvent("ReActAgent", "ToolExecution", $"tool={funcName}, toolCallId={toolCallId}");
+                    Logger.LogAgentInfo("ReActAgent", $"Executing tool '{funcName}' with args: {funcArgs} (toolCallId={toolCallId})", runtime);
                     result = await tool.ExecuteAsync(funcArgs, runtime, cancellationToken);
                 }
                 catch (Exception ex)
                 {
-                    Logger.LogInfo("ReActAgent", $"Tool execution error for '{funcName}': {ex.Message}");
+                    Logger.LogAgentInfo("ReActAgent", $"Tool execution error for '{funcName}': {ex.Message} (toolCallId={toolCallId})", runtime);
                     result = ToolResult.FromError($"Tool execution error: {ex.Message}");
                 }
             }
             else
             {
-                Logger.LogInfo("ReActAgent", $"Unknown tool: '{funcName}'");
+                Logger.LogAgentInfo("ReActAgent", $"Unknown tool: '{funcName}' (toolCallId={toolCallId})", runtime);
                 result = ToolResult.FromError($"Unknown tool: '{funcName}'");
             }
 
@@ -47,9 +47,8 @@ public partial class ReActAgent<T>
             if (result.IsInterrupted)
             {
                 var interrupt = result.Interrupt!;
-                Logger.LogAgentEvent("ReActAgent", "ToolInterrupt",
-                    $"tool={funcName}, toolCallId={toolCallId}, interruptId={interrupt.Id}, reason={interrupt.Reason}");
-
+                Logger.LogAgentInfo("ReActAgent", $"Tool '{funcName}' interrupted execution: {interrupt.Reason} (toolCallId={toolCallId})", runtime);
+                
                 // Build metadata from the interrupt's metadata plus tool context
                 var metadata = interrupt.Metadata != null
                     ? new Dictionary<string, object>(interrupt.Metadata)
@@ -96,7 +95,6 @@ public partial class ReActAgent<T>
             // Persist after each tool result
             await PersistContextAsync(threadId, runtime, cancellationToken);
 
-            Logger.LogAgentEvent("ReActAgent", "ToolCallResult", $"toolCallId={toolCallId}, resultLength={(result.Content ?? result.ErrorMessage ?? "").Length}");
             yield return CreateToolCallResult(toolCallId, result.Content ?? result.ErrorMessage ?? "", "tool");
         }
     }

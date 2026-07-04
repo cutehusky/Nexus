@@ -158,6 +158,13 @@ public record LlmRequest
     /// Provider-specific (e.g., OpenAI, Anthropic).
     /// </summary>
     public IReadOnlyDictionary<string, string>? Metadata { get; init; }
+
+    /// <summary>
+    /// A unique trace identifier for correlating all log entries
+    /// associated with this request across the system.
+    /// Automatically generated if not set.
+    /// </summary>
+    public string? TraceId { get; init; }
 }
 
 /// <summary>

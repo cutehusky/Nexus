@@ -13,6 +13,8 @@ public record LlmResponse
     /// Null when the response contains only tool calls.
     /// </summary>
     public string? Content { get; init; }
+    
+    public string? Reasoning { get; init; }
 
     /// <summary>
     /// The reason the generation finished (e.g., "stop", "length", "tool_calls").

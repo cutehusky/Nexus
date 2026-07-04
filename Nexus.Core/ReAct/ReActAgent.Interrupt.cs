@@ -7,6 +7,7 @@ using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
+using Nexus.Core.Logger;
 
 namespace Nexus.Core.ReAct;
 
@@ -268,10 +269,9 @@ public partial class ReActAgent<T>
     /// Applies resolved interrupt calls to the runtime: injects tool result messages
     /// and yields <see cref="ToolCallResult"/> events for each resolved tool call.
     /// </summary>
-    private static IEnumerable<IEvent> ApplyResolvedCalls(
+    private IEnumerable<IEvent> ApplyResolvedCalls(
         ResolvedToolCall[] resolvedCalls,
-        AgentRuntimeData runtime,
-        ILlmLogger logger)
+        AgentRuntimeData runtime)
     {
         var events = new List<IEvent>();
         foreach (var item in resolvedCalls)
@@ -309,10 +309,10 @@ public partial class ReActAgent<T>
             };
 
             runtime.AddNewMessage(toolResultMsg);
-            logger.LogInfo("ReActAgent",
+            Logger.LogAgentInfo("ReActAgent",
                 $"Resolved interrupt '{resolution.InterruptId}' → " +
                 $"tool call '{toolCall.Id}' ({toolCall.FunctionName}), " +
-                $"status={resolution.Status}");
+                $"status={resolution.Status}", runtime);
 
             // Emit ToolCallResult event against the original toolCallId
             // (per AG-UI spec: the resumed run emits ToolCallResult, not
@@ -338,16 +338,12 @@ public partial class ReActAgent<T>
         switch (pendingInterrupts.Count)
         {
             case 0 when input.ResolvedInterrupts is { Count: > 0 }:
-                Logger.LogAgentEvent("ReActAgent", "RunError",
-                    $"thread has no pending interrupts but ResolvedInterrupts were provided");
                 yield return CreateRunError(
                     "Cannot resume: there are no pending interrupts to resolve. " +
                     "Start a new run without ResolvedInterrupts.",
                     code: "no_pending_interrupts");
                 yield break;
             case > 0 when input.ResolvedInterrupts is not { Count: > 0 }:
-                Logger.LogAgentEvent("ReActAgent", "RunError",
-                    $"thread has {pendingInterrupts.Count} pending interrupt(s) but no ResolvedInterrupts provided");
                 yield return CreateRunError(
                     "Cannot start a new run: there are unresolved interrupts from the previous run. " +
                     "Provide ResolvedInterrupts to resume, or clear the pending interrupts manually.",
@@ -370,7 +366,7 @@ public partial class ReActAgent<T>
                     yield break;
                 }
 
-                foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime, Logger))
+                foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime))
                     yield return e;
 
                 runtime.StateSnapshot.PendingInterrupts = [];
@@ -384,7 +380,6 @@ public partial class ReActAgent<T>
     private RunError CreateResumeErrorFromValidationErrors(List<ValidationError> errors)
     {
         var combinedMessage = string.Join("; ", errors.Select(e => e.Message));
-        Logger.LogAgentEvent("ReActAgent", "RunError", combinedMessage);
         return CreateRunError(combinedMessage, "invalid_resume");
     }
 }

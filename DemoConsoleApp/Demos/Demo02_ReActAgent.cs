@@ -1,7 +1,7 @@
 using Nexus.Core.Agent;
-using Nexus.Core.Agent.Context;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
+using Nexus.Core.Logger;
 using Nexus.Core.ReAct;
 using Nexus.Core.Tools;
 
@@ -13,7 +13,7 @@ namespace DemoConsoleApp.Demos;
 /// </summary>
 public static class Demo02_ReActAgent
 {
-    public static async Task RunAsync(ILlmProvider provider, string model, ILlmLogger logger)
+    public static async Task RunAsync(ILlmProvider provider, string model, ILogger logger)
     {
         Console.WriteLine("+---------------------------------------------+");
         Console.WriteLine("| DEMO 2: ReActAgent streaming (agent level) |");

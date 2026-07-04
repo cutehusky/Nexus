@@ -1,15 +1,19 @@
-﻿using System.Text.Json;
-using DemoConsoleApp;
-using DemoConsoleApp.Demos;
-using Nexus.Core.LLM;
+﻿using DemoConsoleApp.Demos;
+using Nexus.Core.Logger;
 using OpenAI;
 using Nexus.OpenAI;
 
 // ============================================================
 // Demo Entry Point
 // ============================================================
-var logger = new ConsoleLlmLogger();
-logger.LogInfo("Demo", "Starting Nexus Demos");
+// var logger = new ConsoleLogger(LogLevel.Info);
+var logger = new FileLogger(
+    filePath: "logs/nexus.log",
+    minLevel: LogLevel.Trace,
+    categoryFilter: ["OpenAI"],
+    categoryFilterMode: LogFilterMode.Include
+);
+Console.WriteLine($"Logging to file: {logger.FilePath}");
 
 Console.WriteLine("=== Nexus Agent Framework Demos ===");
 Console.WriteLine();

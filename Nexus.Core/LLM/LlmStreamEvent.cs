@@ -11,6 +11,13 @@ public abstract record LlmStreamEvent
     /// The index of this event within the stream, useful for ordering.
     /// </summary>
     public int Index { get; init; }
+
+    /// <summary>
+    /// A unique trace identifier for correlating all log entries
+    /// associated with the parent request across the system.
+    /// Copied from the originating <see cref="LlmRequest.TraceId"/>.
+    /// </summary>
+    public string? TraceId { get; init; }
 }
 
 /// <summary>

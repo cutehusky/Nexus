@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using System.Threading;
@@ -74,7 +75,7 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter
     public virtual LlmToolDefinition ToToolDefinition()
     {
         var schema = BuildObjectSchema(typeof(T));
-        Console.WriteLine($"Tool '{Name}' schema: {JsonSerializer.Serialize(schema, JsonSerializerOptions.Web)}");
+        Debug.WriteLine($"Tool '{Name}' schema: {JsonSerializer.Serialize(schema, JsonSerializerOptions.Web)}");
         return new LlmToolDefinition
         {
             Name = Name,
