@@ -17,5 +17,5 @@ public class RunOutcome
     /// When Type is "interrupt", contains the interrupts that need to be resolved.
     /// Must be non-empty for interrupt outcomes.
     /// </summary>
-    public IReadOnlyList<Agent.Interrupt>? Interrupts { get; init; }
+    public IReadOnlyList<Interrupt>? Interrupts { get; init; }
 }

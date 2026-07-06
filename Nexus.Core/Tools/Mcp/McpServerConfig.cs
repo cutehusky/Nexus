@@ -49,4 +49,13 @@ public sealed record McpServerConfig
 
     /// <summary>Whether this is an SSE transport.</summary>
     public bool IsSse => Url != null;
+
+    /// <summary>
+    /// When <c>true</c>, tool calls to this MCP server require explicit user approval
+    /// before execution. The agent will emit an interrupt with <c>tool_call</c> reason,
+    /// allowing the UI to display the parameters for review/editing before the tool is
+    /// actually invoked.
+    /// When <c>false</c> (default), the tool executes directly without user intervention.
+    /// </summary>
+    public bool RequiresApproval { get; init; }
 }

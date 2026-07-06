@@ -20,7 +20,7 @@ namespace Nexus.Core.Tools;
 /// nullable types, and primitive types via recursive schema building.
 /// </summary>
 /// <typeparam name="T">The strongly-typed parameter type, implementing <see cref="IToolParameter"/>.</typeparam>
-public abstract class ToolBase<T> : ITool<T> where T : IToolParameter
+public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
 {
     /// <inheritdoc />
     public abstract string Name { get; }
@@ -40,6 +40,13 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter
     public abstract Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// When overridden in a derived class, executes the tool with the given
+    /// strongly-typed parameters after resolving any interrupts.
+    /// </summary>
+    public virtual Task<ToolResult> ExecuteAsyncAfterResolve(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default) 
+        => throw new NotImplementedException("ExecuteAsyncAfterResolve is not implemented for this tool.");
+    
+    /// <summary>
     /// Executes the tool by first deserializing the JSON <paramref name="parameters"/>
     /// string to <typeparamref name="T"/>, then calling <see cref="ExecuteAsync(T, AgentRuntimeData, string, CancellationToken)"/>.
     /// </summary>
@@ -47,17 +54,22 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter
     {
         try
         {
-            T? parsed;
-            if (string.IsNullOrWhiteSpace(parameters))
-            {
-                parsed = default;
-            }
-            else
-            {
-                parsed = JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
-            }
+            var parsed = string.IsNullOrWhiteSpace(parameters) ? default : JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
+            return await ExecuteAsync(parsed ?? new T(), runtimeData, toolCallId, cancellationToken);
+        }
+        catch (JsonException ex)
+        {
+            return ToolResult.FromError($"Failed to parse parameters: {ex.Message}");
+        }
+    }
 
-            return await ExecuteAsync(parsed ?? Activator.CreateInstance<T>(), runtimeData, toolCallId, cancellationToken);
+    public async Task<ToolResult> ExecuteAsyncAfterResolve(string parameters, AgentRuntimeData runtimeData, string toolCallId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var parsed = string.IsNullOrWhiteSpace(parameters) ? default : JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
+            return await ExecuteAsyncAfterResolve(parsed ?? new T(), runtimeData, toolCallId, cancellationToken);
         }
         catch (JsonException ex)
         {

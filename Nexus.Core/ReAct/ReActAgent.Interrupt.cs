@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Threading;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
 using Nexus.Core.Logger;
+using Nexus.Core.Tools;
 
 namespace Nexus.Core.ReAct;
 
@@ -225,6 +228,22 @@ public partial class ReActAgent<T>
                 continue;
             }
 
+            // ── InterruptReasons.ToolCall: replace tool call args with resolved payload ──
+            // When the interrupt reason is ToolCall, the resolved payload contains the
+            // (potentially user-edited) tool arguments. Create a new LlmToolCall with
+            // the updated FunctionArguments so the tool is actually executed on resume.
+            if (pendingInterrupt.Reason == InterruptReasons.ToolCall &&
+                resolved.Status == InterruptResolutionStatus.Resolved)
+            {
+                var newArgs =
+                    // Serialize the payload to a JSON string for FunctionArguments
+                    resolved.Payload != null ? JsonSerializer.Serialize(resolved.Payload) :
+                    // No payload provided — keep the original LLM-generated arguments
+                    toolCall.FunctionArguments;
+
+                toolCall = toolCall with { FunctionArguments = newArgs };
+            }
+
             results.Add(new ResolvedToolCall(pendingInterrupt, toolCall, resolved));
         }
 
@@ -266,60 +285,123 @@ public partial class ReActAgent<T>
     }
     
     /// <summary>
-    /// Applies resolved interrupt calls to the runtime: injects tool result messages
-    /// and yields <see cref="ToolCallResult"/> events for each resolved tool call.
+    /// Applies resolved interrupt calls to the runtime.
+    /// For <see cref="InterruptReasons.ToolCall"/> interrupts with
+    /// <see cref="InterruptResolutionStatus.Resolved"/>, the tool is
+    /// actually <em>executed</em> with the (potentially user-edited) arguments.
+    /// For all other interrupts, the resolved payload is injected as a tool result.
+    /// Yields <see cref="ToolCallResult"/> events for each resolved tool call.
     /// </summary>
-    private IEnumerable<IEvent> ApplyResolvedCalls(
+    private async IAsyncEnumerable<IEvent> ApplyResolvedCalls(
         ResolvedToolCall[] resolvedCalls,
-        AgentRuntimeData runtime)
+        AgentRuntimeData runtime,
+        string threadId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var events = new List<IEvent>();
         foreach (var item in resolvedCalls)
         {
-            var (_, toolCall, resolution) = item;
+            var (interrupt, toolCall, resolution) = item;
 
-            // Serialize payload deterministically — ToString() on Dictionary<,>
-            // or arbitrary objects produces type names, not content.
-            string payload;
-            switch (resolution.Status)
+            // ── InterruptReasons.ToolCall: execute the tool with resolved args ──
+            if (interrupt.Reason == InterruptReasons.ToolCall &&
+                resolution.Status == InterruptResolutionStatus.Resolved)
             {
-                case InterruptResolutionStatus.Resolved:
-                    payload = resolution.Payload != null
-                        ? JsonSerializer.Serialize(resolution.Payload)
-                        : "";
-                    break;
-                case InterruptResolutionStatus.Cancelled:
-                    payload = resolution.Payload != null
-                        ? JsonSerializer.Serialize(resolution.Payload)
-                        : "Interrupt was cancelled";
-                    break;
-                default:
-                    payload = resolution.Payload?.ToString() ?? "Unknown resolution status";
-                    break;
+                var tool = Tools.Get(toolCall.FunctionName);
+                ToolResult result;
+
+                if (tool != null)
+                {
+                    try
+                    {
+                        Logger.LogAgentInfo("ReActAgent",
+                            $"Executing tool '{toolCall.FunctionName}' after interrupt resume " +
+                            $"with args: {toolCall.FunctionArguments} (toolCallId={toolCall.Id})", runtime);
+                        result = await tool.ExecuteAsyncAfterResolve(
+                            toolCall.FunctionArguments, runtime, toolCall.Id, cancellationToken);
+                    }
+                    catch (NotImplementedException)
+                    {
+                        throw new InvalidOperationException(
+                            $"Tool '{toolCall.FunctionName}' (toolCallId={toolCall.Id}) " +
+                            $"does not implement ExecuteAsyncAfterResolve, which is required for " +
+                            $"handling resolved interrupts. Please implement this method in the tool.");
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.LogAgentInfo("ReActAgent",
+                            $"Tool execution error for '{toolCall.FunctionName}' after resume: " +
+                            $"{ex.Message} (toolCallId={toolCall.Id})", runtime);
+                        result = ToolResult.FromError($"Tool execution error: {ex.Message}");
+                    }
+                }
+                else
+                {
+                    Logger.LogAgentInfo("ReActAgent",
+                        $"Unknown tool on resume: '{toolCall.FunctionName}' (toolCallId={toolCall.Id})", runtime);
+                    result = ToolResult.FromError($"Unknown tool: '{toolCall.FunctionName}'");
+                }
+
+                if (result.IsInterrupted)
+                {
+                    throw new InvalidOperationException(
+                        $"Tool '{toolCall.FunctionName}' (toolCallId={toolCall.Id}) " +
+                        $"returned an interrupt during resume, which is not allowed. " +
+                        $"Interrupts can only be emitted during the initial run, not on resume.");
+                }
+
+                runtime.AddNewMessage(new ToolTextMessage
+                {
+                    ToolCallId = toolCall.Id,
+                    IsSuccess = result.Success,
+                    Content = result.Content ?? "",
+                    Error = result.ErrorMessage
+                });
+                Logger.LogAgentInfo("ReActAgent",
+                    $"Resolved interrupt '{resolution.InterruptId}' → " +
+                    $"executed tool '{toolCall.Id}' ({toolCall.FunctionName}), " +
+                    $"status={resolution.Status}", runtime);
+
+                yield return CreateToolCallResult(
+                    toolCall.Id, result.Content ?? result.ErrorMessage ?? "", "tool");
             }
-
-            var isResolved = resolution.Status == InterruptResolutionStatus.Resolved;
-
-            var toolResultMsg = new ToolTextMessage
+            else
             {
-                ToolCallId = toolCall.Id,
-                IsSuccess = isResolved,
-                Content = isResolved ? payload : "",
-                Error = isResolved ? null : payload
-            };
+                // ── Non-ToolCall interrupts: inject payload as tool result ──
+                string payload;
+                switch (resolution.Status)
+                {
+                    case InterruptResolutionStatus.Resolved:
+                        payload = resolution.Payload != null
+                            ? JsonSerializer.Serialize(resolution.Payload)
+                            : "";
+                        break;
+                    case InterruptResolutionStatus.Cancelled:
+                        payload = resolution.Payload != null
+                            ? JsonSerializer.Serialize(resolution.Payload)
+                            : "Interrupt was cancelled";
+                        break;
+                    default:
+                        payload = resolution.Payload?.ToString() ?? "Unknown resolution status";
+                        break;
+                }
 
-            runtime.AddNewMessage(toolResultMsg);
-            Logger.LogAgentInfo("ReActAgent",
-                $"Resolved interrupt '{resolution.InterruptId}' → " +
-                $"tool call '{toolCall.Id}' ({toolCall.FunctionName}), " +
-                $"status={resolution.Status}", runtime);
+                var isResolved = resolution.Status == InterruptResolutionStatus.Resolved;
 
-            // Emit ToolCallResult event against the original toolCallId
-            // (per AG-UI spec: the resumed run emits ToolCallResult, not
-            //  ToolCallStart/ToolCallArgs/ToolCallEnd).
-            events.Add(CreateToolCallResult(toolCall.Id, payload, "tool"));
+                runtime.AddNewMessage(new ToolTextMessage
+                {
+                    ToolCallId = toolCall.Id,
+                    IsSuccess = isResolved,
+                    Content = isResolved ? payload : "",
+                    Error = isResolved ? null : payload
+                });
+                Logger.LogAgentInfo("ReActAgent",
+                    $"Resolved interrupt '{resolution.InterruptId}' → " +
+                    $"tool call '{toolCall.Id}' ({toolCall.FunctionName}), " +
+                    $"status={resolution.Status}", runtime);
+
+                yield return CreateToolCallResult(toolCall.Id, payload, "tool");
+            }
         }
-        return events;
     }
 
     // ── Interrupt resume orchestration ──
@@ -329,10 +411,15 @@ public partial class ReActAgent<T>
     /// Validates the resume request against pending interrupts and applies
     /// resolutions. Yields events on success (including <see cref="ToolCallResult"/>
     /// for each resolved tool call), or a single <see cref="RunError"/> on failure.
+    /// For <see cref="InterruptReasons.ToolCall"/> interrupts with
+    /// <see cref="InterruptResolutionStatus.Resolved"/>, the tool is actually
+    /// executed (not just injected as a result).
     /// </summary>
-    private IEnumerable<IEvent> HandleResumeInterrupts(
+    private async IAsyncEnumerable<IEvent> HandleResumeInterrupts(
         AgentRunInput input,
-        AgentRuntimeData runtime)
+        AgentRuntimeData runtime,
+        string threadId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var pendingInterrupts = runtime.StateSnapshot.PendingInterrupts;
         switch (pendingInterrupts.Count)
@@ -366,7 +453,7 @@ public partial class ReActAgent<T>
                     yield break;
                 }
 
-                foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime))
+                await foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime, threadId, cancellationToken))
                     yield return e;
 
                 runtime.StateSnapshot.PendingInterrupts = [];

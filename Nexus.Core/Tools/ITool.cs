@@ -32,6 +32,8 @@ public interface ITool
     /// <returns>A <see cref="ToolResult"/> containing the execution result.</returns>
     Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 
+    Task<ToolResult> ExecuteAsyncAfterResolve(string parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
+    
     /// <summary>
     /// Converts this tool to an <see cref="LlmToolDefinition"/> for inclusion in LLM requests.
     /// </summary>

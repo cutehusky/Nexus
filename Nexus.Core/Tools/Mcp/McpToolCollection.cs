@@ -63,7 +63,9 @@ public static class McpToolCollection
 
             foreach (var (name, description, inputSchema) in tools)
             {
-                var wrapper = new McpToolWrapper(transport, name, description, inputSchema);
+                var wrapper = new McpToolWrapper(
+                    transport, name, description, inputSchema,
+                    requiresApproval: config.RequiresApproval);
                 collection.Register(wrapper);
             }
         }

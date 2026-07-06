@@ -79,8 +79,10 @@ public partial class ReActAgent<T> : AgentBase<T>
         // If there are pending interrupts from a previous run, the client MUST provide
         // resolved interrupts to resume. A new run without resume data or with invalid
         // resume data is an error.
+        // For InterruptReasons.ToolCall interrupts, the tool is actually executed
+        // with the (potentially user-edited) arguments from the resolved payload.
         var hasResumeError = false;
-        foreach (var e in HandleResumeInterrupts(input, runtime))
+        await foreach (var e in HandleResumeInterrupts(input, runtime, threadId, cancellationToken))
         {
             if (e is RunError)
                 hasResumeError = true;

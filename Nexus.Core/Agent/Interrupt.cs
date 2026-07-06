@@ -15,6 +15,16 @@ public static class InterruptReasons
 
     /// <summary>Free-standing yes/no decision not bound to a tool.</summary>
     public const string Confirmation = "confirmation";
+    
+    /// <summary>
+    /// Interrupt requesting the user to select from a set of options.
+    /// </summary>
+    public const string Selection = "selection";
+    
+    /// <summary>
+    /// Interrupt requesting client to call a local tool.
+    /// </summary>
+    public const string LocalToolCall = "local_tool_call";
 }
 
 /// <summary>
