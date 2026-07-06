@@ -58,11 +58,8 @@ public static class Demo05_InteractiveAgent
             Temperature = 0.7f,
         };
 
-        // Register tools (reusing tools from Demo03 + interrupt-aware tool)
-        var toolCollection = new ToolCollection();
-        toolCollection.Register(new GetCurrentTimeTool());
-        toolCollection.Register(new CalculateTool());
-        toolCollection.Register(new SendMessageTool());
+        // Register all built-in tools
+        var toolCollection = BuiltInTools.CreateCollection();
 
         var config = new ReActConfig
         {
@@ -75,11 +72,18 @@ public static class Demo05_InteractiveAgent
             SystemPrompt =
                 "You are a helpful AI assistant with access to tools. When asked questions that require " +
                 "real-time data or computation, use the available tools to get accurate answers.\n\n" +
-                "Available tools:\n" +
-                "- get_current_time: Returns the current UTC date and time.\n" +
-                "- calculate: Performs arithmetic expressions (e.g., '2 + 2', '150 * 3.14', '(100 - 20) / 4').\n" +
-                "- send_message: Sends a message to a recipient. Requires user confirmation before sending. " +
-                "The user will be prompted to approve or cancel.\n\n" +
+                "Available tools include:\n" +
+                "- datetime: Get the current date and time in various formats.\n" +
+                "- calculate: Evaluate mathematical expressions.\n" +
+                "- web_search: Search the web for information.\n" +
+                "- web_fetch: Fetch content from a URL.\n" +
+                "- rag_search: Search the knowledge base for relevant information.\n" +
+                "- memory_search: Search long-term memory for stored information.\n" +
+                "- memory_store: Store information in long-term memory.\n" +
+                "- file_read: Read content from a file.\n" +
+                "- file_write: Write content to a file.\n" +
+                "- skill_execute: Execute a named skill or plugin.\n" +
+                "- confirm: Request user confirmation before proceeding with an action.\n\n" +
                 "Be conversational, concise, and helpful.",
             Logger = logger,
         };
@@ -520,53 +524,4 @@ public static class Demo05_InteractiveAgent
     }
 }
 
-// ════════════════════════════════════════════════════════════════════
-// Interrupt-aware tool: requires user confirmation before "sending"
-// ════════════════════════════════════════════════════════════════════
 
-/// <summary>
-/// Parameter type for <see cref="SendMessageTool"/>.
-/// </summary>
-internal sealed record class SendMessageParams : IToolParameter
-{
-    [ToolParameter("The recipient of the message")]
-    public string Recipient { get; init; } = string.Empty;
-
-    [ToolParameter("The message content to send")]
-    public string Message { get; init; } = string.Empty;
-}
-
-/// <summary>
-/// A tool that requires user confirmation before proceeding.
-/// Returns <see cref="ToolResult.FromInterrupt"/> to pause the agent
-/// and ask the human to approve or reject the action.
-/// </summary>
-internal sealed class SendMessageTool : ToolBase<SendMessageParams>
-{
-    public override string Name => "send_message";
-    public override string Description =>
-        "Sends a message to a recipient after getting user confirmation.";
-
-    public override Task<ToolResult> ExecuteAsync(
-        SendMessageParams parameters,
-        AgentRuntimeData runtimeData,
-        string toolCallId,
-        CancellationToken cancellationToken = default)
-    {
-        // Always interrupt for human confirmation
-        var interrupt = new Interrupt
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Reason = InterruptReasons.Confirmation,
-            Message =
-                $"Send message to '{parameters.Recipient}':\n" +
-                $"\"{parameters.Message}\"\n\n" +
-                "Do you approve this action?",
-            ToolCallId = toolCallId, // Correlate with the originating LLM tool call
-        };
-
-        return Task.FromResult(ToolResult.FromInterrupt(
-            interrupt,
-            $"Awaiting confirmation to send message to '{parameters.Recipient}'."));
-    }
-}

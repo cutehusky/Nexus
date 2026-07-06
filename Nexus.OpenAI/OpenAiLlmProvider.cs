@@ -34,12 +34,12 @@ public class OpenAiLlmProvider : ILlmProvider
     /// Initializes a new instance of the <see cref="OpenAiLlmProvider"/> class.
     /// </summary>
     /// <param name="apiKey">The OpenAI API key.</param>
-    /// <param name="defaultModel">The default model to use (e.g., "gpt-4o", "gpt-4o-mini").</param>
+    /// <param name="defaultModel">The default model to use.</param>
     /// <param name="options">Optional client configuration.</param>
     /// <param name="logger">Optional diagnostic logger.</param>
     public OpenAiLlmProvider(
         string apiKey,
-        string defaultModel = "gpt-4o",
+        string defaultModel,
         OpenAIClientOptions? options = null,
         ILogger? logger = null)
     {
@@ -59,7 +59,7 @@ public class OpenAiLlmProvider : ILlmProvider
     public OpenAiLlmProvider(
         string apiKey,
         Uri endpoint,
-        string defaultModel = "gpt-4o",
+        string defaultModel,
         ILogger? logger = null)
     {
         _defaultModel = defaultModel;

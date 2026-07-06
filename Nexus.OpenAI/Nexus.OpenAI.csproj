@@ -8,6 +8,10 @@
         <PackageReference Include="OpenAI" Version="2.12.0" />
     </ItemGroup>
     <ItemGroup>
-        <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />
+        <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj">
+            <Private>false</Private>
+            <ExcludeAssets>runtime</ExcludeAssets>
+            <PrivateAssets>all</PrivateAssets>
+        </ProjectReference>
     </ItemGroup>
 </Project>
