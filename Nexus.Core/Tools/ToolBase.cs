@@ -18,15 +18,50 @@ namespace Nexus.Core.Tools;
 ///
 /// Supports complex nested objects, <c>List<T></c>, <c>IEnumerable<T></c>,
 /// nullable types, and primitive types via recursive schema building.
+///
+/// Supports two execution modes (like <see cref="Mcp.McpToolWrapper"/>):
+/// <list type="bullet">
+///   <item><b>Auto-approve</b> (<c>RequiresApproval = false</c>, default) — executes the tool
+///   directly without user intervention.</item>
+///   <item><b>Requires approval</b> (<c>RequiresApproval = true</c>) — returns a
+///   <see cref="ToolResult.Interrupt"/> with <c>tool_call</c> reason, pausing the agent
+///   for user review/approval of parameters before execution.</item>
+/// </list>
 /// </summary>
 /// <typeparam name="T">The strongly-typed parameter type, implementing <see cref="IToolParameter"/>.</typeparam>
 public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
 {
+    private bool _requiresApproval;
+
     /// <inheritdoc />
     public abstract string Name { get; }
 
     /// <inheritdoc />
     public abstract string Description { get; }
+
+    /// <summary>
+    /// Gets or sets whether this tool requires explicit user approval before executing.
+    /// When <c>true</c>, the first call to <see cref="ExecuteAsync(string, AgentRuntimeData, string, CancellationToken)"/>
+    /// returns an interrupt with <see cref="InterruptReasons.ToolCall"/>, pausing the agent
+    /// for user review. After the user approves, the runtime calls
+    /// <see cref="ExecuteAsyncAfterResolve(string, AgentRuntimeData, string, CancellationToken)"/>
+    /// which executes the tool directly.
+    /// Default: <c>false</c> (auto-approve, execute directly).
+    /// </summary>
+    public virtual bool RequiresApproval
+    {
+        get => _requiresApproval;
+        set => _requiresApproval = value;
+    }
+
+    /// <summary>
+    /// Sets whether this tool requires user approval before execution.
+    /// Convenience method matching <see cref="Mcp.McpToolWrapper.SetRequiresApproval"/>.
+    /// </summary>
+    public void SetRequiresApproval(bool requiresApproval)
+    {
+        _requiresApproval = requiresApproval;
+    }
 
     /// <summary>
     /// When overridden in a derived class, executes the tool with the given
@@ -40,21 +75,39 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
     public abstract Task<ToolResult> ExecuteAsync(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// When overridden in a derived class, executes the tool with the given
-    /// strongly-typed parameters after resolving any interrupts.
+    /// Checks whether this tool requires user approval before execution.
+    /// By default, returns the value of <see cref="RequiresApproval"/>, but can be overridden in derived classes to implement custom logic based on the parameters or runtime data.
     /// </summary>
-    public virtual Task<ToolResult> ExecuteAsyncAfterResolve(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default) 
-        => throw new NotImplementedException("ExecuteAsyncAfterResolve is not implemented for this tool.");
+    /// <param name="parameters"></param>
+    /// <param name="runtimeData"></param>
+    /// <param name="toolCallId"></param>
+    /// <param name="cancellationToken"></param>
+    /// <returns></returns>
+    public virtual Task<bool> CheckNeedApprovalAsync(T parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
+    {
+        return Task.FromResult(RequiresApproval);
+    }
     
     /// <summary>
     /// Executes the tool by first deserializing the JSON <paramref name="parameters"/>
     /// string to <typeparamref name="T"/>, then calling <see cref="ExecuteAsync(T, AgentRuntimeData, string, CancellationToken)"/>.
+    ///
+    /// When <see cref="RequiresApproval"/> is <c>true</c>, instead of executing directly,
+    /// this returns an interrupt so the UI can present the parameters for user review/approval.
     /// </summary>
     public async Task<ToolResult> ExecuteAsync(string parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken = default)
     {
         try
         {
             var parsed = string.IsNullOrWhiteSpace(parameters) ? default : JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
+            
+            // ── Approval mode: return interrupt for user review ──
+            if (await CheckNeedApprovalAsync(parsed ?? new T(), runtimeData, toolCallId, cancellationToken))
+            {
+                return ToolResult.FromToolCallInterrupt(Name, parameters);
+            }
+            
+            // ── Auto-approve mode: execute directly ──
             return await ExecuteAsync(parsed ?? new T(), runtimeData, toolCallId, cancellationToken);
         }
         catch (JsonException ex)
@@ -63,13 +116,18 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
         }
     }
 
+    /// <summary>
+    /// After the user approves execution (during approval mode), this method is called
+    /// to actually execute the tool. It always executes directly, regardless of
+    /// <see cref="RequiresApproval"/>.
+    /// </summary>
     public async Task<ToolResult> ExecuteAsyncAfterResolve(string parameters, AgentRuntimeData runtimeData, string toolCallId,
         CancellationToken cancellationToken = default)
     {
         try
         {
             var parsed = string.IsNullOrWhiteSpace(parameters) ? default : JsonSerializer.Deserialize<T>(parameters, JsonSerializerOptions.Web);
-            return await ExecuteAsyncAfterResolve(parsed ?? new T(), runtimeData, toolCallId, cancellationToken);
+            return await ExecuteAsync(parsed ?? new T(), runtimeData, toolCallId, cancellationToken);
         }
         catch (JsonException ex)
         {

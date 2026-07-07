@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,7 +26,6 @@ public sealed class McpToolWrapper : ITool
 {
     private readonly McpTransport _transport;
     private readonly string _mcpToolName;
-    private readonly string _mcpToolDescription;
     private readonly Dictionary<string, object>? _mcpInputSchema;
     private bool _requiresApproval;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -56,7 +54,7 @@ public sealed class McpToolWrapper : ITool
     {
         _transport = transport;
         _mcpToolName = toolName;
-        _mcpToolDescription = description;
+        Description = description;
         _mcpInputSchema = inputSchema;
         _requiresApproval = requiresApproval;
     }
@@ -75,7 +73,7 @@ public sealed class McpToolWrapper : ITool
     /// <summary>
     /// The tool description, annotated with the MCP server source.
     /// </summary>
-    public string Description => _mcpToolDescription;
+    public string Description { get; }
 
     /// <inheritdoc />
     public Task<ToolResult> ExecuteAsync(
@@ -87,21 +85,7 @@ public sealed class McpToolWrapper : ITool
         // ── Approval mode: return interrupt for user review ──
         if (_requiresApproval)
         {
-            var metadata = new Dictionary<string, object>
-            {
-                ["toolArgs"] = parameters
-            };
-
-            var interrupt = new Agent.Interrupt
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                Reason = InterruptReasons.ToolCall,
-                Message = $"MCP tool '{_mcpToolName}' requires approval before execution.",
-                ResponseSchema = _mcpInputSchema,
-                Metadata = metadata
-            };
-
-            return Task.FromResult(ToolResult.FromInterrupt(interrupt));
+            return Task.FromResult(ToolResult.FromToolCallInterrupt(_mcpToolName, parameters, _mcpInputSchema));
         }
 
         // ── Auto-approve mode: execute directly ──

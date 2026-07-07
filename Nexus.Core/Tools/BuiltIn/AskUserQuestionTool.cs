@@ -40,25 +40,38 @@ public sealed class AskUserTool : ToolBase<AskUserParams>
         "from the user to proceed with the task. " +
         "The user will see a text input field where they can type their answer. " +
         "Formulate clear, specific questions to get the most useful responses.";
+    
+    /// <summary>
+    /// This tool is inherently interactive — it always returns a
+    /// <c>Confirmation</c> interrupt. The <c>RequiresApproval</c> mode
+    /// (parameter review before execution) is incompatible because it would
+    /// intercept the call before the tool's own interrupt is produced.
+    /// This override forces <c>RequiresApproval</c> to <c>false</c> and
+    /// throws if a caller attempts to set it to <c>true</c>.
+    /// </summary>
+    public override bool RequiresApproval
+    {
+        get => false;
+        set
+        {
+            if (value)
+                throw new InvalidOperationException(
+                    $"{Name} is an interactive tool that inherently requires user interaction. " +
+                    "It does not support the RequiresApproval mode.");
+        }
+    }
 
-    public override async Task<ToolResult> ExecuteAsync(
+    public override Task<ToolResult> ExecuteAsync(
         AskUserParams parameters,
         AgentRuntimeData runtimeData,
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(parameters.Question))
-            return ToolResult.FromError("Question is required. Please provide a question to ask the user.");
+            return Task.FromResult(ToolResult.FromError("Question is required. Please provide a question to ask the user."));
 
-        // Create an input-required interrupt tied to this tool call
-        var interrupt = new Interrupt
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Reason = InterruptReasons.InputRequired,
-            Message = parameters.Question,
-            ToolCallId = toolCallId
-        };
-
-        return await Task.FromResult(ToolResult.FromInterrupt(interrupt)).ConfigureAwait(false);
+        return Task.FromResult(
+            ToolResult.FromInputRequiredInterrupt(parameters.Question)
+        );
     }
 }

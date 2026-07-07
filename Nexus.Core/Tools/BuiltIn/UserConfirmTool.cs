@@ -47,6 +47,26 @@ public sealed class UserConfirmTool : ToolBase<ConfirmParams>
         "and optionally include context about risks or consequences. " +
         "The user will see Approve/Deny buttons in the chat interface to respond.";
 
+    /// <summary>
+    /// This tool is inherently interactive — it always returns a
+    /// <c>Confirmation</c> interrupt. The <c>RequiresApproval</c> mode
+    /// (parameter review before execution) is incompatible because it would
+    /// intercept the call before the tool's own interrupt is produced.
+    /// This override forces <c>RequiresApproval</c> to <c>false</c> and
+    /// throws if a caller attempts to set it to <c>true</c>.
+    /// </summary>
+    public override bool RequiresApproval
+    {
+        get => false;
+        set
+        {
+            if (value)
+                throw new InvalidOperationException(
+                    $"{Name} is an interactive tool that inherently requires user interaction. " +
+                    "It does not support the RequiresApproval mode.");
+        }
+    }
+
     public override Task<ToolResult> ExecuteAsync(
         ConfirmParams parameters,
         AgentRuntimeData runtimeData,
@@ -55,22 +75,9 @@ public sealed class UserConfirmTool : ToolBase<ConfirmParams>
     {
         if (string.IsNullOrEmpty(parameters.Prompt))
             return Task.FromResult(ToolResult.FromError("Prompt is required. Please describe what action needs approval."));
-
-        var message = parameters.Prompt;
-        if (!string.IsNullOrEmpty(parameters.Details))
-            message += $"\nDetails: {parameters.Details}";
-
-        // Create a confirmation interrupt tied to this tool call
-        var interrupt = new Interrupt
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Reason = InterruptReasons.Confirmation,
-            Message = message,
-            ToolCallId = toolCallId
-        };
-
-        return Task.FromResult(ToolResult.FromInterrupt(
-            interrupt,
-            $"Awaiting confirmation: {parameters.Prompt}"));
+        
+        return Task.FromResult(ToolResult.FromConfirmationInterrupt(
+            parameters.Prompt,
+            parameters.Details));
     }
 }

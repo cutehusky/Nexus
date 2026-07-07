@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,17 +44,37 @@ public sealed class SelectOptionTool : ToolBase<SelectOptionParams>
         "The user will see all options displayed and can select one. " +
         "Prefer this over ask_user when the response should be one of a known set of values.";
 
-    public override async Task<ToolResult> ExecuteAsync(
+    /// <summary>
+    /// This tool is inherently interactive — it always returns a
+    /// <c>Confirmation</c> interrupt. The <c>RequiresApproval</c> mode
+    /// (parameter review before execution) is incompatible because it would
+    /// intercept the call before the tool's own interrupt is produced.
+    /// This override forces <c>RequiresApproval</c> to <c>false</c> and
+    /// throws if a caller attempts to set it to <c>true</c>.
+    /// </summary>
+    public override bool RequiresApproval
+    {
+        get => false;
+        set
+        {
+            if (value)
+                throw new InvalidOperationException(
+                    $"{Name} is an interactive tool that inherently requires user interaction. " +
+                    "It does not support the RequiresApproval mode.");
+        }
+    }
+    
+    public override Task<ToolResult> ExecuteAsync(
         SelectOptionParams parameters,
         AgentRuntimeData runtimeData,
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(parameters.Prompt))
-            return ToolResult.FromError("Prompt is required. Please provide a question or prompt for the selection.");
+            return Task.FromResult(ToolResult.FromError("Prompt is required. Please provide a question or prompt for the selection."));
 
         if (string.IsNullOrEmpty(parameters.Options))
-            return ToolResult.FromError("Options list is required. Please provide a comma-separated list of choices.");
+            return Task.FromResult(ToolResult.FromError("Options list is required. Please provide a comma-separated list of choices."));
 
         var optionsList = parameters.Options
             .Split(',')
@@ -63,30 +82,8 @@ public sealed class SelectOptionTool : ToolBase<SelectOptionParams>
             .Where(o => !string.IsNullOrEmpty(o))
             .ToList();
 
-        if (optionsList.Count == 0)
-            return ToolResult.FromError("At least one valid option is required. Please provide non-empty options.");
-
-        if (optionsList.Count == 1)
-            return ToolResult.FromError("At least two options are required for a selection. Provide more than one choice.");
-
-        // Format the message with the prompt and available options
-        var message = $"{parameters.Prompt}\n\nOptions:\n" +
-                      string.Join("\n", optionsList.Select((o, i) => $"  {i + 1}. {o}"));
-
-        // Create a selection interrupt tied to this tool call
-        var interrupt = new Interrupt
-        {
-            Id = Guid.NewGuid().ToString("N"),
-            Reason = InterruptReasons.Selection,
-            Message = message,
-            ToolCallId = toolCallId,
-            Metadata = new Dictionary<string, object>
-            {
-                ["options"] = optionsList,
-                ["prompt"] = parameters.Prompt
-            }
-        };
-        
-        return await Task.FromResult(ToolResult.FromInterrupt(interrupt));
+        return Task.FromResult(optionsList.Count <= 1 
+            ? ToolResult.FromError("At least two valid options are required for selection. Please provide a comma-separated list of choices.") 
+            : ToolResult.FromSelectionInterrupt(parameters.Prompt, optionsList));
     }
 }
