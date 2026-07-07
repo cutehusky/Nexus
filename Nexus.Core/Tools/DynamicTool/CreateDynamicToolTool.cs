@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Nexus.Core.Agent;
@@ -5,58 +7,47 @@ using Nexus.Core.Agent;
 namespace Nexus.Core.Tools.DynamicTool;
 
 /// <summary>
-/// Parameters for creating a new dynamic tool.
+/// Parameters for creating a new dynamic tool script in the configured folder.
 /// </summary>
 public sealed record CreateDynamicToolParams : IToolParameter
 {
     /// <summary>
-    /// Name for the new tool (must not contain brackets).
+    /// Name for the new tool (used as the base filename, without extension).
     /// </summary>
-    [ToolParameter("Name for the new tool. Must not contain '[' or ']' characters.")]
+    [ToolParameter("Name for the new tool. This will be used as the filename (without extension). Must only contain valid filename characters.")]
     public string ToolName { get; init; } = string.Empty;
-
-    /// <summary>
-    /// Description of what the new tool does.
-    /// </summary>
-    [ToolParameter("Description of what the new tool does.")]
-    public string Description { get; init; } = string.Empty;
 
     /// <summary>
     /// Script runtime: "node" for Node.js or "py" for Python.
     /// </summary>
-    [ToolParameter("Script runtime: 'node' for Node.js or 'py' for Python.")]
+    [ToolParameter("Script runtime: 'node' for Node.js (.js) or 'py' for Python (.py).")]
     public string Runtime { get; init; } = "node";
 
     /// <summary>
-    /// Path to the script file.
+    /// Full script content to write to the file.
     /// </summary>
-    [ToolParameter("Path to the script file.")]
-    public string? ScriptPath { get; init; }
+    [ToolParameter("Full script content to write to the file.")]
+    public string ScriptContent { get; init; } = string.Empty;
 
     /// <summary>
-    /// Inline script content to execute.
+    /// Optional description for the tool (written to a .md file with the same base name).
     /// </summary>
-    [ToolParameter("Inline script content to execute when useInlineScript is true.")]
-    public string? ScriptContent { get; init; }
-
-    /// <summary>
-    /// Whether to use inline script content.
-    /// </summary>
-    [ToolParameter("If true, scriptContent is treated as inline script; otherwise scriptPath is used.")]
-    public bool UseInlineScript { get; init; }
+    [ToolParameter("Optional description of what the tool does. Will be written to a .md file with the same name.")]
+    public string? Description { get; init; }
 }
 
 /// <summary>
-/// Management tool for dynamically creating new <see cref="DynamicTool"/> instances
-/// within an <see cref="DynamicToolCollection"/>. This tool is automatically registered
-/// in the <c>DynamicToolCollection</c> so the LLM or user can create new tools at runtime.
+/// Creates a new dynamic tool by writing a script file (.js or .py) and an optional
+/// description (.md) into the configured tools folder.
+/// The tool becomes immediately available for execution via <c>run_dynamic_tool</c>.
+/// Only registered when <see cref="DynamicToolCollection.AllowAgentCreateTool"/> is true.
 /// </summary>
 public sealed class CreateDynamicToolTool : ToolBase<CreateDynamicToolParams>
 {
     private readonly DynamicToolCollection _collection;
 
     /// <summary>
-    /// Initializes the tool with the parent collection to register new tools into.
+    /// Initializes the tool with the parent collection.
     /// </summary>
     public CreateDynamicToolTool(DynamicToolCollection collection)
     {
@@ -68,51 +59,106 @@ public sealed class CreateDynamicToolTool : ToolBase<CreateDynamicToolParams>
 
     /// <inheritdoc />
     public override string Description =>
-        "Creates a new reusable dynamic tool by registering a Node.js or Python script. " +
-        "Once created, the tool becomes available for the agent to call by its name. " +
-        "Provide a unique toolName, description, runtime ('node' or 'py'), " +
-        "and either a scriptPath or inline scriptContent.";
+        "Creates a new dynamic tool by writing a script file (.js or .py) and an optional " +
+        "description (.md) into the dynamic tools folder. " +
+        "The tool immediately becomes available for execution via run_dynamic_tool. " +
+        "Provide a unique toolName, runtime ('node' or 'py'), scriptContent, and optionally a description.";
 
     /// <inheritdoc />
-    public override Task<ToolResult> ExecuteAsync(
+    public override async Task<ToolResult> ExecuteAsync(
         CreateDynamicToolParams parameters,
         AgentRuntimeData runtimeData,
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
+        // ── Validate tool name ──
         if (string.IsNullOrWhiteSpace(parameters.ToolName))
         {
-            return Task.FromResult(ToolResult.FromError("Tool name is required."));
+            return ToolResult.FromError("Tool name is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(parameters.Description))
+        var toolName = parameters.ToolName.Trim();
+
+        var invalidChars = Path.GetInvalidFileNameChars();
+        if (toolName.IndexOfAny(invalidChars) >= 0)
         {
-            return Task.FromResult(ToolResult.FromError("Tool description is required."));
+            return ToolResult.FromError(
+                $"Tool name contains invalid characters. Valid filename characters are: letters, numbers, underscore, hyphen, and period.");
         }
 
-        if (string.IsNullOrWhiteSpace(parameters.ScriptPath) &&
-            string.IsNullOrWhiteSpace(parameters.ScriptContent))
+        // ── Validate runtime ──
+        var runtime = parameters.Runtime?.Trim().ToLowerInvariant() ?? "node";
+        if (runtime != "node" && runtime != "py")
         {
-            return Task.FromResult(ToolResult.FromError("Either scriptPath or scriptContent must be provided."));
+            return ToolResult.FromError(
+                $"Unsupported runtime '{parameters.Runtime}'. Supported runtimes: 'node' for Node.js, 'py' for Python.");
         }
 
-        var created = _collection.CreateTool(
-            parameters.ToolName,
-            parameters.Description,
-            parameters.Runtime,
-            parameters.ScriptPath,
-            parameters.ScriptContent,
-            parameters.UseInlineScript);
-
-        if (!created)
+        // ── Validate script content ──
+        if (string.IsNullOrWhiteSpace(parameters.ScriptContent))
         {
-            return Task.FromResult(ToolResult.FromError(
-                $"A tool named '{parameters.ToolName}' is already registered in this collection. " +
-                "Use a different name or unregister the existing one first."));
+            return ToolResult.FromError("Script content is required.");
         }
 
-        return Task.FromResult(ToolResult.FromSuccess(
-            $"Dynamic tool '{parameters.ToolName}' created successfully. " +
-            $"It is now available for the agent to call as '{parameters.ToolName}'."));
+        // ── Determine target folder (agent folder is required when allowAgentCreateTool is true) ──
+        var folderPath = _collection.AgentToolsFolderPath
+            ?? throw new InvalidOperationException(
+                "AgentToolsFolderPath must be set when AllowAgentCreateTool is true.");
+        try
+        {
+            Directory.CreateDirectory(folderPath);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.FromError($"Failed to create tools folder '{folderPath}': {ex.Message}");
+        }
+
+        // ── Write the script file (overwrite if exists) ──
+        var extension = runtime == "node" ? ".js" : ".py";
+        var scriptPath = Path.Combine(folderPath, toolName + extension);
+
+        try
+        {
+            await File.WriteAllTextAsync(scriptPath, parameters.ScriptContent, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return ToolResult.FromError($"Failed to write script file: {ex.Message}");
+        }
+
+        // ── Write the description file (optional, overwrite if exists) ──
+        var descriptionWritten = false;
+        if (!string.IsNullOrWhiteSpace(parameters.Description))
+        {
+            var mdPath = Path.Combine(folderPath, toolName + ".md");
+            try
+            {
+                await File.WriteAllTextAsync(mdPath, parameters.Description, cancellationToken);
+                descriptionWritten = true;
+            }
+            catch (Exception ex)
+            {
+                _collection.Refresh();
+                return ToolResult.FromSuccess(
+                    $"Dynamic tool '{toolName}' created successfully (script written). " +
+                    $"However, the description file could not be written: {ex.Message}");
+            }
+        }
+
+        // ── Refresh discovery cache ──
+        _collection.Refresh();
+
+        var wasOverwritten = descriptionWritten
+            ? $"script ({extension}) and description (.md)"
+            : $"script ({extension})";
+
+        var resultMessage = descriptionWritten
+            ? $"Dynamic tool '{toolName}' created successfully with {wasOverwritten}. " +
+              $"It is now available via run_dynamic_tool."
+            : $"Dynamic tool '{toolName}' created successfully with {wasOverwritten}. " +
+              $"Use create_dynamic_tool with a description to add documentation. " +
+              $"It is now available via run_dynamic_tool.";
+
+        return ToolResult.FromSuccess(resultMessage);
     }
 }
