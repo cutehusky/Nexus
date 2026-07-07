@@ -19,18 +19,6 @@ namespace Nexus.Core.PlanExecutor;
 public interface IAgentRegistry
 {
     /// <summary>
-    /// Gets a sub-agent capable of executing the given step type.
-    /// The agent's messages and state are ephemeral — they live only for the duration
-    /// of the step execution and are discarded afterward.
-    /// </summary>
-    /// <param name="stepType">
-    /// The type/category of step to execute (e.g., "search", "code", "read", "write").
-    /// If null or unrecognized, the default agent is returned.
-    /// </param>
-    /// <returns>An agent that can execute this step type.</returns>
-    IAgent<string> GetAgentForStep(string? stepType);
-
-    /// <summary>
     /// Executes a sub-agent for the given step and returns its streaming events.
     /// Creates a fresh run input with the step description, runs the sub-agent,
     /// and yields all events.
