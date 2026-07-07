@@ -252,6 +252,12 @@ public abstract class AgentBase<T> : IAgent<T>
     /// Aggregates tool definitions from all <see cref="ToolCollections"/> and injects
     /// collection descriptions into the system prompt.
     /// Delegates model-level settings to <see cref="ModelConfig.ToLlmRequest"/>.
+    ///
+    /// When <typeparamref name="T"/> is not <see cref="string"/>, automatically generates
+    /// a JSON Schema from the type <typeparamref name="T"/> and configures the request
+    /// for structured output (<see cref="ResponseFormatType.JsonSchema"/>). This enables
+    /// LLM providers to produce output that strictly matches the expected JSON structure
+    /// without any manual schema configuration.
     /// </summary>
     protected LlmRequest BuildLlmRequest(IReadOnlyList<IMessage> messages, bool isFirstRequest, string? traceId = null)
     {
@@ -278,11 +284,28 @@ public abstract class AgentBase<T> : IAgent<T>
             : null;
 
         var modelConfig = ModelConfig ?? new ModelConfig();
-        return modelConfig.ToLlmRequest(
+        var request = modelConfig.ToLlmRequest(
             messages,
             tools,
             systemPrompt,
             traceId);
+
+        // ── Auto-generate JSON schema for structured output ──
+        // When T is a structured type (not string), automatically configure the request
+        // to use JSON Schema response format, unless the user has explicitly set one.
+        if (typeof(T) != typeof(string) && request.ResponseFormat == null)
+        {
+            var schema = JsonSchemaGenerator.GenerateResponseSchema(typeof(T));
+            request = request with
+            {
+                ResponseFormat = ResponseFormatType.JsonSchema,
+                JsonSchema = schema,
+                JsonSchemaName = typeof(T).Name,
+                JsonSchemaStrict = true
+            };
+        }
+
+        return request;
     }
 
     // ── JSON output deserialization ──

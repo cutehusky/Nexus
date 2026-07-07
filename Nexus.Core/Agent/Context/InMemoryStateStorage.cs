@@ -21,10 +21,10 @@ public sealed class InMemoryStateStorage : IStateStorage
     }
 
     /// <inheritdoc />
-    public async Task<AgentRunSnapshot?> GetSnapshotAsync(string threadId)
+    public Task<AgentRunSnapshot?> GetSnapshotAsync(string threadId)
     {
         _snapshots.TryGetValue(threadId, out var snapshot);
-        return snapshot;
+        return Task.FromResult<AgentRunSnapshot?>(snapshot);
     }
 
     /// <inheritdoc />
