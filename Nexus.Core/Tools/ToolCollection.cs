@@ -23,8 +23,9 @@ public class ToolCollection : IEnumerable<ITool>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="tool"/> is null.</exception>
     public bool Register(ITool tool)
     {
-        if (tool == null) throw new ArgumentNullException(nameof(tool));
-        return _tools.TryAdd(tool.Name, tool);
+        return tool == null 
+            ? throw new ArgumentNullException(nameof(tool)) 
+            : _tools.TryAdd(tool.Name, tool);
     }
 
     /// <summary>

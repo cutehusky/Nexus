@@ -60,6 +60,8 @@ public partial class ReActAgent<T> : AgentBase<T>
             config.IncludeSystemPromptEachRequest)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
+        if (_config.LlmProvider == null)
+            throw new ArgumentNullException(nameof(config), $"{nameof(ReActConfig)}.{nameof(ReActConfig.LlmProvider)} is required.");
     }
 
     /// <inheritdoc />
@@ -82,7 +84,7 @@ public partial class ReActAgent<T> : AgentBase<T>
         // For InterruptReasons.ToolCall interrupts, the tool is actually executed
         // with the (potentially user-edited) arguments from the resolved payload.
         var hasResumeError = false;
-        await foreach (var e in HandleResumeInterrupts(input, runtime, threadId, cancellationToken))
+        await foreach (var e in HandleResumeInterrupts(input, runtime, cancellationToken))
         {
             if (e is RunError)
                 hasResumeError = true;

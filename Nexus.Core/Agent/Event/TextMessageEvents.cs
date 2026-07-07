@@ -17,7 +17,7 @@ public class TextMessageStart : EventBase
     public string MessageId { get; init; } = string.Empty;
 
     /// <summary>
-    /// Role of the message sender ("developer", "system", "assistant", "user", "tool").
+    /// Role of the reasoning message. Typically, "assistant", but can also be "developer" or "system".
     /// </summary>
     public string Role { get; init; } = "assistant";
 }
@@ -57,37 +57,4 @@ public class TextMessageEnd : EventBase
     /// Matches the ID from TextMessageStart.
     /// </summary>
     public string MessageId { get; init; } = string.Empty;
-}
-
-/// <summary>
-/// Convenience event that expands to Start → Content → End automatically.
-/// The TextMessageChunk event lets you omit explicit TextMessageStart and
-/// TextMessageEnd events. The client stream transformer expands chunks into
-/// the standard triad:
-/// - First chunk for a message must include messageId and will emit
-///   TextMessageStart (role defaults to "assistant" when not provided).
-/// - Each chunk with a delta emits a TextMessageContent for the current messageId.
-/// - TextMessageEnd is emitted automatically when the stream switches to a new
-///   message ID or when the stream completes.
-/// </summary>
-public class TextMessageChunk : EventBase
-{
-    public override string Type => "text_message_chunk";
-
-    /// <summary>
-    /// Optional unique identifier for the message;
-    /// required on the first chunk of a message.
-    /// </summary>
-    public string? MessageId { get; init; }
-
-    /// <summary>
-    /// Optional role of the sender ("developer", "system", "assistant", "user").
-    /// Defaults to "assistant" when not provided on the first chunk.
-    /// </summary>
-    public string? Role { get; init; }
-
-    /// <summary>
-    /// Optional text content of the message chunk.
-    /// </summary>
-    public string? Delta { get; init; }
 }

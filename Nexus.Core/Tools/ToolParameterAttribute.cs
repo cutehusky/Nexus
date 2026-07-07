@@ -7,7 +7,7 @@ namespace Nexus.Core.Tools;
 /// tool parameter. The property's name, type, and attribute metadata are
 /// used to automatically build the JSON Schema for <see cref="ITool.ToToolDefinition"/>.
 /// </summary>
-[AttributeUsage(AttributeTargets.Property, AllowMultiple = false, Inherited = true)]
+[AttributeUsage(AttributeTargets.Property)]
 public sealed class ToolParameterAttribute : Attribute
 {
     /// <summary>

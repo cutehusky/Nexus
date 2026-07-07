@@ -31,7 +31,7 @@ public class ReasoningMessageStart : EventBase
     public string MessageId { get; init; } = string.Empty;
 
     /// <summary>
-    /// Role of the reasoning message. Typically "reasoning".
+    /// Role of the reasoning message. Typically, "reasoning".
     /// </summary>
     public string Role { get; init; } = "reasoning";
 }
@@ -52,16 +52,9 @@ public class ReasoningMessageEnd : EventBase
     public string MessageId { get; init; } = string.Empty;
 }
 
-/// <summary>
-/// A convenience event to auto start/close reasoning messages.
-/// The ReasoningMessageChunk event simplifies implementation by automatically
-/// managing message lifecycle. The first chunk with a messageId implicitly
-/// starts the message. An empty delta or the next non-reasoning event
-/// implicitly closes the message.
-/// </summary>
-public class ReasoningMessageChunk : EventBase
+public class ReasoningMessageContent : EventBase
 {
-    public override string Type => "reasoning_message_chunk";
+    public override string Type => "reasoning_message_content";
 
     /// <summary>
     /// Message ID (first event must be non-empty).
@@ -69,9 +62,9 @@ public class ReasoningMessageChunk : EventBase
     public string? MessageId { get; init; }
 
     /// <summary>
-    /// Reasoning content chunk (empty string closes the message).
+    /// Reasoning content chunk (non-empty).
     /// </summary>
-    public string? Delta { get; init; }
+    public string Delta { get; init; } = string.Empty;
 }
 
 /// <summary>

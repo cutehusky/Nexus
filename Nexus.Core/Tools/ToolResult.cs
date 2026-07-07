@@ -16,19 +16,19 @@ public record ToolResult
     /// <summary>
     /// Whether the tool execution completed successfully.
     /// </summary>
-    public bool Success { get; init; } = true;
+    public bool Success { get; private init; } = true;
 
     /// <summary>
     /// The text content resulting from the tool execution.
     /// Null if the tool produced no textual output.
     /// </summary>
-    public string? Content { get; init; }
+    public string? Content { get; private init; }
 
     /// <summary>
     /// Error message if execution failed.
     /// Only populated when <see cref="Success"/> is false.
     /// </summary>
-    public string? ErrorMessage { get; init; }
+    public string? ErrorMessage { get; private init; }
 
     /// <summary>
     /// When non-null, the tool is signalling that human input is required before
@@ -37,7 +37,7 @@ public record ToolResult
     /// When this is set, <see cref="Success"/> and <see cref="ErrorMessage"/>
     /// are considered part of the interrupt context.
     /// </summary>
-    public ToolInterrupt? Interrupt { get; init; }
+    public ToolInterrupt? Interrupt { get; private init; }
 
     /// <summary>
     /// Whether this result signals an interrupt requiring human input.
@@ -67,7 +67,7 @@ public record ToolResult
     public static ToolResult FromInterrupt(ToolInterrupt interrupt) =>
         new()
         {
-            Success = false,
+            Success = true,
             Interrupt = interrupt
         };
 

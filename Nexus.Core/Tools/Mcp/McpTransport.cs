@@ -328,13 +328,15 @@ public sealed class McpTransport : IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
 
-        if (_process != null && !_process.HasExited)
+        if (_process is { HasExited: false })
         {
-            try { _process.Kill(); } catch { }
+            try { _process.Kill(); }
+            catch { /* ignore */ }
             _process.Dispose();
         }
 
-        _stdinWriter?.Dispose();
+        if (_stdinWriter != null)
+            await _stdinWriter.DisposeAsync();
         _httpClient.Dispose();
 
         foreach (var kvp in _pendingRequests)
@@ -348,13 +350,7 @@ public sealed class McpTransport : IAsyncDisposable
 /// <summary>
 /// Exception thrown by MCP operations.
 /// </summary>
-public sealed class McpException : Exception
+public sealed class McpException(string message, string? errorCode = null) : Exception(message)
 {
-    public string? ErrorCode { get; }
-
-    public McpException(string message, string? errorCode = null)
-        : base(message)
-    {
-        ErrorCode = errorCode;
-    }
+    public string? ErrorCode { get; } = errorCode;
 }

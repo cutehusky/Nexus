@@ -17,7 +17,7 @@ public enum InterruptResolutionStatus
 /// Represents a resolved interrupt provided by the client when resuming
 /// an interrupted agent run. Each resolved interrupt corresponds to an
 /// <see cref="Interrupt"/> that was emitted in the previous run's
-/// <see cref="Event.RunFinished"/> outcome.
+/// <see cref="Event.RunFinished&lt;T&gt;"/> outcome.
 /// </summary>
 public class ResolvedInterrupt
 {

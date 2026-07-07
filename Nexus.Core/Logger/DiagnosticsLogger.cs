@@ -20,7 +20,6 @@ namespace Nexus.Core.Logger;
 /// To control verbosity at runtime, set the <see cref="SourceSwitch.Level"/> on the
 /// underlying <see cref="TraceSource"/>.
 /// </para>
-/// <para>
 /// Configuration example (app.config):
 /// <code>
 /// <configuration>

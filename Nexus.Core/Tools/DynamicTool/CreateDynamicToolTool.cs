@@ -2,12 +2,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Nexus.Core.Agent;
 
-namespace Nexus.Core.Tools.ExternalTool;
+namespace Nexus.Core.Tools.DynamicTool;
 
 /// <summary>
-/// Parameters for creating a new external tool.
+/// Parameters for creating a new dynamic tool.
 /// </summary>
-public sealed record CreateExternalToolParams : IToolParameter
+public sealed record CreateDynamicToolParams : IToolParameter
 {
     /// <summary>
     /// Name for the new tool (must not contain brackets).
@@ -47,35 +47,35 @@ public sealed record CreateExternalToolParams : IToolParameter
 }
 
 /// <summary>
-/// Management tool for dynamically creating new <see cref="ExternalToolTool"/> instances
-/// within an <see cref="ExternalToolCollection"/>. This tool is automatically registered
-/// in the <c>ExternalToolCollection</c> so the LLM or user can create new tools at runtime.
+/// Management tool for dynamically creating new <see cref="DynamicTool"/> instances
+/// within an <see cref="DynamicToolCollection"/>. This tool is automatically registered
+/// in the <c>DynamicToolCollection</c> so the LLM or user can create new tools at runtime.
 /// </summary>
-public sealed class CreateExternalToolTool : ToolBase<CreateExternalToolParams>
+public sealed class CreateDynamicToolTool : ToolBase<CreateDynamicToolParams>
 {
-    private readonly ExternalToolCollection _collection;
+    private readonly DynamicToolCollection _collection;
 
     /// <summary>
     /// Initializes the tool with the parent collection to register new tools into.
     /// </summary>
-    public CreateExternalToolTool(ExternalToolCollection collection)
+    public CreateDynamicToolTool(DynamicToolCollection collection)
     {
         _collection = collection;
     }
 
     /// <inheritdoc />
-    public override string Name => "create_external_tool";
+    public override string Name => "create_dynamic_tool";
 
     /// <inheritdoc />
     public override string Description =>
-        "Creates a new reusable external tool by registering a Node.js or Python script. " +
+        "Creates a new reusable dynamic tool by registering a Node.js or Python script. " +
         "Once created, the tool becomes available for the agent to call by its name. " +
         "Provide a unique toolName, description, runtime ('node' or 'py'), " +
         "and either a scriptPath or inline scriptContent.";
 
     /// <inheritdoc />
     public override Task<ToolResult> ExecuteAsync(
-        CreateExternalToolParams parameters,
+        CreateDynamicToolParams parameters,
         AgentRuntimeData runtimeData,
         string toolCallId,
         CancellationToken cancellationToken = default)
@@ -99,7 +99,7 @@ public sealed class CreateExternalToolTool : ToolBase<CreateExternalToolParams>
         var created = _collection.CreateTool(
             parameters.ToolName,
             parameters.Description,
-            parameters.Runtime ?? "node",
+            parameters.Runtime,
             parameters.ScriptPath,
             parameters.ScriptContent,
             parameters.UseInlineScript);
@@ -112,7 +112,7 @@ public sealed class CreateExternalToolTool : ToolBase<CreateExternalToolParams>
         }
 
         return Task.FromResult(ToolResult.FromSuccess(
-            $"External tool '{parameters.ToolName}' created successfully. " +
+            $"Dynamic tool '{parameters.ToolName}' created successfully. " +
             $"It is now available for the agent to call as '{parameters.ToolName}'."));
     }
 }

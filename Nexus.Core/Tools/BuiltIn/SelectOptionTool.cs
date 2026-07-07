@@ -70,10 +70,10 @@ public sealed class SelectOptionTool : ToolBase<SelectOptionParams>
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(parameters.Prompt))
+        if (string.IsNullOrWhiteSpace(parameters.Prompt))
             return Task.FromResult(ToolResult.FromError("Prompt is required. Please provide a question or prompt for the selection."));
 
-        if (string.IsNullOrEmpty(parameters.Options))
+        if (string.IsNullOrWhiteSpace(parameters.Options))
             return Task.FromResult(ToolResult.FromError("Options list is required. Please provide a comma-separated list of choices."));
 
         var optionsList = parameters.Options

@@ -8,7 +8,7 @@ public partial class ReActAgent<T>
 {
     // ── Event handlers ──
 
-    private IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, AgentRuntimeData runtime)
     {
         // If there's pending text content, flush it first (reasoning starts a new segment)
         var flushedContentMessageId = runtime.FlushContentMessage();
@@ -23,12 +23,12 @@ public partial class ReActAgent<T>
         }
 
         runtime.AppendReasoningDelta(reasoningEvent.ReasoningDelta);
-        yield return CreateReasoningMessageChunk(
+        yield return CreateReasoningMessageContent(
             currentMsgId,
             reasoningEvent.ReasoningDelta);
     }
 
-    private IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, AgentRuntimeData runtime)
     {
         // If there's pending reasoning content, flush it first (text starts a new segment)
         var flushedReasoningMessageId = runtime.FlushReasoningMessage();
@@ -42,28 +42,26 @@ public partial class ReActAgent<T>
             yield return CreateTextMessageStart(currentMsgId);
         }
         runtime.AppendTextDelta(textEvent.ContentDelta);
-        yield return CreateTextMessageChunk(
-            currentMsgId,
-            textEvent.ContentDelta);
+        yield return CreateTextMessageContent(currentMsgId, textEvent.ContentDelta);
     }
 
-    private IEnumerable<IEvent> HandleToolCallStartedEvent(ToolCallStartedEvent tcStarted)
+    private static IEnumerable<IEvent> HandleToolCallStartedEvent(ToolCallStartedEvent tcStarted)
     {
         yield return CreateToolCallStart(tcStarted.ToolCallId, tcStarted.FunctionName);
     }
 
-    private IEnumerable<IEvent> HandleToolCallArgumentsEvent(ToolCallArgumentsEvent tcArgs)
+    private static IEnumerable<IEvent> HandleToolCallArgumentsEvent(ToolCallArgumentsEvent tcArgs)
     {
         yield return CreateToolCallArgs(tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
     }
 
-    private IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, AgentRuntimeData runtime)
     {
         runtime.RegisterToolCall(tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
         yield return CreateToolCallEnd(tcFinished.ToolCallId);
     }
 
-    private IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, AgentRuntimeData runtime)
     {
         runtime.TrackUsage(completed.Usage);
 
@@ -86,7 +84,7 @@ public partial class ReActAgent<T>
     /// Dispatches an <see cref="LlmStreamEvent"/> to the appropriate handler based on its type.
     /// Eliminates the <c>switch</c> boilerplate from the main agent loop.
     /// </summary>
-    private IEnumerable<IEvent> HandleLlmStreamEvent(LlmStreamEvent streamEvent, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleLlmStreamEvent(LlmStreamEvent streamEvent, AgentRuntimeData runtime)
     {
         switch (streamEvent)
         {

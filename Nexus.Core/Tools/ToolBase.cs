@@ -16,7 +16,7 @@ namespace Nexus.Core.Tools;
 /// automatically generates <see cref="LlmToolDefinition.Parameters"/> from
 /// properties decorated with <see cref="ToolParameterAttribute"/>.
 ///
-/// Supports complex nested objects, <c>List<T></c>, <c>IEnumerable<T></c>,
+/// Supports complex nested objects, <c>List&lt;T&gt;</c>, <c>IEnumerable&lt;T&gt;</c>,
 /// nullable types, and primitive types via recursive schema building.
 ///
 /// Supports two execution modes (like <see cref="Mcp.McpToolWrapper"/>):
@@ -31,8 +31,6 @@ namespace Nexus.Core.Tools;
 /// <typeparam name="T">The strongly-typed parameter type, implementing <see cref="IToolParameter"/>.</typeparam>
 public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
 {
-    private bool _requiresApproval;
-
     /// <inheritdoc />
     public abstract string Name { get; }
 
@@ -48,20 +46,7 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
     /// which executes the tool directly.
     /// Default: <c>false</c> (auto-approve, execute directly).
     /// </summary>
-    public virtual bool RequiresApproval
-    {
-        get => _requiresApproval;
-        set => _requiresApproval = value;
-    }
-
-    /// <summary>
-    /// Sets whether this tool requires user approval before execution.
-    /// Convenience method matching <see cref="Mcp.McpToolWrapper.SetRequiresApproval"/>.
-    /// </summary>
-    public void SetRequiresApproval(bool requiresApproval)
-    {
-        _requiresApproval = requiresApproval;
-    }
+    public virtual bool RequiresApproval { get; set; }
 
     /// <summary>
     /// When overridden in a derived class, executes the tool with the given
@@ -139,7 +124,7 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
     /// Automatically builds an <see cref="LlmToolDefinition"/> by recursively reflecting
     /// on the properties of <typeparamref name="T"/>. Properties decorated with
     /// <see cref="ToolParameterAttribute"/> are included. Complex nested objects,
-    /// <c>List<T></c>/<c>IEnumerable<T></c>, and nullable types are
+    /// <c>List&lt;T&gt;</c>/<c>IEnumerable&lt;T&gt;</c>, and nullable types are
     /// supported through recursive schema construction.
     /// </summary>
     /// <returns>An <see cref="LlmToolDefinition"/> describing this tool.</returns>
@@ -166,8 +151,8 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
         foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             var attr = prop.GetCustomAttribute<ToolParameterAttribute>();
-            string description = attr?.Description ?? string.Empty;
-            bool isRequired = attr?.Required ?? false;
+            var description = attr?.Description ?? string.Empty;
+            var isRequired = attr?.Required ?? false;
 
             var propType = prop.PropertyType;
 
@@ -187,8 +172,8 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
 
                 var subSchema = BuildObjectSchema(propType);
                 propSchema["properties"] = subSchema["properties"];
-                if (subSchema.ContainsKey("required"))
-                    propSchema["required"] = subSchema["required"];
+                if (subSchema.TryGetValue("required", out var value))
+                    propSchema["required"] = value;
             }
             else if (IsEnumerableType(propType, out var itemType))
             {
@@ -245,11 +230,11 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
             return false;
         if (type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(List<>) || type.GetGenericTypeDefinition() == typeof(IEnumerable<>)))
             return false;
-        return type.IsClass || (type.IsValueType && !type.IsEnum);
+        return type.IsClass || type is { IsValueType: true, IsEnum: false };
     }
 
     /// <summary>
-    /// Returns <c>true</c> if the type is <c>List<T></c> or <c>IEnumerable<T></c>,
+    /// Returns <c>true</c> if the type is <c>List&lt;T&gt;</c> or <c>IEnumerable&lt;T&gt;</c>,
     /// and outputs the element type via <paramref name="itemType"/>.
     /// </summary>
     private static bool IsEnumerableType(Type type, out Type itemType)

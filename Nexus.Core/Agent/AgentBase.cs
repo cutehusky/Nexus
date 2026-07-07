@@ -424,23 +424,20 @@ public abstract class AgentBase<T> : IAgent<T>
     }
 
     /// <summary>
-    /// Creates a <see cref="TextMessageChunk"/> event for the given message ID and delta.
-    /// </summary>
-    protected static TextMessageChunk CreateTextMessageChunk(string messageId, string delta)
-    {
-        return new TextMessageChunk
-        {
-            MessageId = messageId,
-            Delta = delta
-        };
-    }
-
-    /// <summary>
     /// Creates a <see cref="TextMessageEnd"/> event for the given message ID.
     /// </summary>
     protected static TextMessageEnd CreateTextMessageEnd(string messageId)
     {
         return new TextMessageEnd { MessageId = messageId };
+    }
+    
+    protected static TextMessageContent CreateTextMessageContent(string messageId, string delta)
+    {
+        return new TextMessageContent
+        {
+            MessageId = messageId,
+            Delta = delta
+        };
     }
 
     /// <summary>
@@ -451,12 +448,9 @@ public abstract class AgentBase<T> : IAgent<T>
         return new ReasoningMessageStart { MessageId = messageId };
     }
 
-    /// <summary>
-    /// Creates a <see cref="ReasoningMessageChunk"/> event for the given message ID and delta.
-    /// </summary>
-    protected static ReasoningMessageChunk CreateReasoningMessageChunk(string messageId, string delta)
+    protected static ReasoningMessageContent CreateReasoningMessageContent(string messageId, string delta)
     {
-        return new ReasoningMessageChunk
+        return new ReasoningMessageContent
         {
             MessageId = messageId,
             Delta = delta
@@ -512,8 +506,7 @@ public abstract class AgentBase<T> : IAgent<T>
         {
             MessageId = Guid.NewGuid().ToString("N"),
             ToolCallId = toolCallId,
-            Content = content,
-            Role = role
+            Content = content
         };
     }
 

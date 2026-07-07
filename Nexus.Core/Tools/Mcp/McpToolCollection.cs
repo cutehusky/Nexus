@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +19,7 @@ namespace Nexus.Core.Tools.Mcp;
 ///     Name = "weather",
 ///     Command = "node",
 ///     Args = ["/path/to/weather-server/build/index.js"],
-///     Env = new Dictionary<string, string> { ["API_KEY"] = "..." }
+///     Env = new Dictionary&lt;string, string&gt; { ["API_KEY"] = "..." }
 /// });
 ///
 /// // SSE transport (remote server)
@@ -28,7 +27,7 @@ namespace Nexus.Core.Tools.Mcp;
 /// {
 ///     Name = "remote-tools",
 ///     Url = "https://api.example.com/mcp",
-///     Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer ..." }
+///     Headers = new Dictionary&lt;string, string&gt; { ["Authorization"] = "Bearer ..." }
 /// });
 ///
 /// // Merge into an existing ToolCollection

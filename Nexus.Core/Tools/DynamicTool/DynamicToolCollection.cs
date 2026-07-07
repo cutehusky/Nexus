@@ -1,33 +1,31 @@
-using System.Collections.Generic;
-
-namespace Nexus.Core.Tools.ExternalTool;
+namespace Nexus.Core.Tools.DynamicTool;
 
 /// <summary>
-/// A managed <see cref="ToolCollection"/> for user-created external tools (Node.js / Python).
-/// Includes a <c>create_external_tool</c> built-in management tool for dynamically registering
-/// new external tools, plus a <c>run_external_tool</c> tool for executing one-off scripts.
+/// A managed <see cref="ToolCollection"/> for user-created dynamic tools (Node.js / Python).
+/// Includes a <c>create_dynamic_tool</c> built-in management tool for dynamically registering
+/// new dynamic tools, plus a <c>run_dynamic_tool</c> tool for executing one-off scripts.
 ///
 /// Example usage:
 /// <code>
-/// var externalTools = new ExternalToolCollection();
+/// var dynamicTools = new DynamicToolCollection();
 /// // Tools registered here can be used by the agent.
 /// </code>
 /// </summary>
-public class ExternalToolCollection : ToolCollection
+public class DynamicToolCollection : ToolCollection
 {
     /// <summary>
-    /// Initializes a new <see cref="ExternalToolCollection"/> pre-populated with
-    /// the <c>create_external_tool</c> and <c>run_external_tool</c> built-in tools.
+    /// Initializes a new <see cref="DynamicToolCollection"/> pre-populated with
+    /// the <c>create_dynamic_tool</c> and <c>run_dynamic_tool</c> built-in tools.
     /// </summary>
-    public ExternalToolCollection()
+    public DynamicToolCollection()
     {
         // Register built-in management tools
-        Register(new CreateExternalToolTool(this));
-        Register(new RunExternalToolTool());
+        Register(new CreateDynamicToolTool(this));
+        Register(new RunDynamicToolTool());
     }
 
     /// <summary>
-    /// Creates and registers a new <see cref="ExternalToolTool"/> in this collection.
+    /// Creates and registers a new <see cref="DynamicTool"/> in this collection.
     /// </summary>
     /// <param name="toolName">The name of the tool (must match pattern <c>^[a-zA-Z0-9_-]{1,64}$</c>).</param>
     /// <param name="description">Description of what the tool does.</param>
@@ -44,7 +42,7 @@ public class ExternalToolCollection : ToolCollection
         string? scriptContent = null,
         bool useInlineScript = false)
     {
-        var tool = new ExternalToolTool(toolName, description)
+        var tool = new DynamicTool(toolName, description)
         {
             RequiresApproval = false
         };

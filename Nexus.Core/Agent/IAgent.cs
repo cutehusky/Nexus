@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,10 +24,12 @@ public interface IAgent<TOutput>
     /// Configuration governing this agent's execution behavior.
     /// </summary>
     AgentConfig Config { get; }
-    
+
     /// <summary>
     /// Executes the agent against the given conversation and returns the result.
     /// </summary>
+    /// <param name="threadId"></param>
+    /// <param name="input"></param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     /// <returns>An <see cref="AgentResult{TOutput}"/> containing the agent's response and execution details.</returns>
     Task<AgentResult<TOutput>> ExecuteAsync(

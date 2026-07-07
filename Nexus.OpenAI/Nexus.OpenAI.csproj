@@ -3,6 +3,8 @@
         <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
         <LangVersion>latest</LangVersion>
         <Nullable>enable</Nullable>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <WarningsAsErrors>nullable</WarningsAsErrors>
     </PropertyGroup>
       <ItemGroup>
         <PackageReference Include="OpenAI" Version="2.12.0" />

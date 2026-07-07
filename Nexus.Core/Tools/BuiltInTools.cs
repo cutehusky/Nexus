@@ -14,7 +14,7 @@ public static class BuiltInTools
     /// </summary>
     /// <param name="collection">The tool collection to register into.</param>
     /// <returns>The same collection for chaining.</returns>
-    public static ToolCollection RegisterAll(ToolCollection collection)
+    public static void RegisterAll(ToolCollection collection)
     {
         // ── Information retrieval ──
         collection.Register(new WebSearchTool());
@@ -29,19 +29,13 @@ public static class BuiltInTools
         collection.Register(new FileReadTool());
         collection.Register(new FileWriteTool());
 
-        // ── Skill execution ──
-        collection.Register(new SkillExecuteTool());
-
         // ── Utility tools ──
         collection.Register(new CalculateTool());
-        collection.Register(new DateTimeTool());
 
         // ── User interaction (interrupt-based) ──
         collection.Register(new AskUserTool());
         collection.Register(new SelectOptionTool());
         collection.Register(new UserConfirmTool());
-
-        return collection;
     }
 
     /// <summary>

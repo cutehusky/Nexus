@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Nexus.Core.LLM;
 
@@ -33,8 +32,7 @@ public sealed class StateSnapshotPayload
 
     public LlmUsage? TotalUsage { get; init; }
 
-    public IReadOnlyList<Interrupt> PendingInterrupts { get; init; }
-        = Array.Empty<Interrupt>();
+    public IReadOnlyList<Interrupt> PendingInterrupts { get; init; } = [];
 
     public IReadOnlyDictionary<string, object> Variables { get; init; }
         = new Dictionary<string, object>();

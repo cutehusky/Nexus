@@ -22,8 +22,6 @@ public record ReActConfig : AgentConfig
 
     /// <summary>
     /// One or more tool collections available for the agent to use.
-    /// Each collection can have its own <see cref="ToolCollection.Name"/> (used as a bracket prefix,
-    /// e.g., <c>[BuiltIn]</c>) and <see cref="ToolCollection.Description"/> (injected into the system prompt).
     /// When set, this takes precedence over the single <see cref="Tools"/> property.
     /// If neither is set, an empty default collection is used.
     /// </summary>

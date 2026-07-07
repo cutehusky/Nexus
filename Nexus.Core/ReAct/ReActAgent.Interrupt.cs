@@ -295,7 +295,6 @@ public partial class ReActAgent<T>
     private async IAsyncEnumerable<IEvent> ApplyResolvedCalls(
         ResolvedToolCall[] resolvedCalls,
         AgentRuntimeData runtime,
-        string threadId,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         foreach (var item in resolvedCalls)
@@ -418,7 +417,6 @@ public partial class ReActAgent<T>
     private async IAsyncEnumerable<IEvent> HandleResumeInterrupts(
         AgentRunInput input,
         AgentRuntimeData runtime,
-        string threadId,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var pendingInterrupts = runtime.StateSnapshot.PendingInterrupts;
@@ -453,7 +451,7 @@ public partial class ReActAgent<T>
                     yield break;
                 }
 
-                await foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime, threadId, cancellationToken))
+                await foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime, cancellationToken))
                     yield return e;
 
                 runtime.StateSnapshot.PendingInterrupts = [];

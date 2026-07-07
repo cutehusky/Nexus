@@ -152,19 +152,16 @@ public static class LoggerAgentExtensions
             StepStarted ss              => $"stepName={ss.StepName}",
             StepFinished sf             => $"stepName={sf.StepName}",
             TextMessageStart tms        => $"messageId={tms.MessageId}",
-            TextMessageContent tmc      => $"messageId={tmc.MessageId}, deltaLength={tmc.Delta?.Length ?? 0}",
+            TextMessageContent tmc      => $"messageId={tmc.MessageId}, deltaLength={tmc.Delta.Length}",
             TextMessageEnd tme          => $"messageId={tme.MessageId}",
-            TextMessageChunk tmc2       => $"messageId={tmc2.MessageId}, deltaLength={tmc2.Delta?.Length ?? 0}",
             ReasoningStart rrs          => $"messageId={rrs.MessageId}",
             ReasoningMessageStart rms   => $"messageId={rms.MessageId}",
-            ReasoningMessageChunk rmc   => $"messageId={rmc.MessageId}, deltaLength={rmc.Delta?.Length ?? 0}",
             ReasoningMessageEnd rme     => $"messageId={rme.MessageId}",
             ReasoningEnd rre            => $"messageId={rre.MessageId}",
             ToolCallStart tcs           => $"toolCallId={tcs.ToolCallId}, function={tcs.ToolCallName}",
-            ToolCallArgs tca            => $"toolCallId={tca.ToolCallId}, deltaLength={tca.Delta?.Length ?? 0}",
+            ToolCallArgs tca            => $"toolCallId={tca.ToolCallId}, deltaLength={tca.Delta.Length}",
             ToolCallEnd tce             => $"toolCallId={tce.ToolCallId}",
-            ToolCallResult tcr          => $"toolCallId={tcr.ToolCallId}, contentLength={tcr.Content?.Length ?? 0}",
-            ToolCallChunk tcc           => $"toolCallId={tcc.ToolCallId}, function={tcc.ToolCallName}",
+            ToolCallResult tcr          => $"toolCallId={tcr.ToolCallId}, contentLength={tcr.Content.Length}",
             StateSnapshot ss            => BuildStateSnapshotDetails(ss),
             _ when IsRunFinished(evt)   => BuildRunFinishedDetails(evt),
             _                           => $"id={evt.Id}"
@@ -176,18 +173,16 @@ public static class LoggerAgentExtensions
     private static bool IsRunFinished(IEvent evt) => evt.Type == "run_finished";
 
     /// <summary>
-    /// Extracts details from a <c>RunFinished<T></c> event via reflection,
+    /// Extracts details from a <c>RunFinished&lt;T&gt;</c> event via reflection,
     /// since the type is generic and cannot be pattern-matched directly.
     /// </summary>
     private static string BuildRunFinishedDetails(IEvent evt)
     {
         var outcomeProp = evt.GetType().GetProperty("Outcome");
-        if (outcomeProp?.GetValue(evt) is RunOutcome outcome)
-        {
-            var interruptCount = outcome.Interrupts?.Count ?? 0;
-            return $"outcome={outcome.Type}, interrupts={interruptCount}";
-        }
-        return "outcome=unknown";
+        if (outcomeProp?.GetValue(evt) is not RunOutcome outcome) 
+            return "";
+        var interruptCount = outcome.Interrupts?.Count ?? 0;
+        return $"outcome={outcome.Type}, interrupts={interruptCount}";
     }
 
     private static string BuildStateSnapshotDetails(StateSnapshot ss)

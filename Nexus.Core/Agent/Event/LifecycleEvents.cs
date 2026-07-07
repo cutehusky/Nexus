@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Nexus.Core.LLM;
 
 namespace Nexus.Core.Agent.Event;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Nexus.Core.Agent;
@@ -105,18 +106,13 @@ public partial class ReActAgent<T>
     // ── Tool resolution across collections ──
 
     /// <summary>
-    /// Resolves a tool by its name across all <see cref="ToolCollections"/>.
+    /// Resolves a tool by its name across all <see cref="ReActAgent&lt;T&gt;.ToolCollections"/>.
     /// Returns the first matching tool found (iterates collections in order).
     /// If multiple collections have a tool with the same name, the first one wins.
     /// </summary>
     private ITool? ResolveTool(string funcName)
     {
-        foreach (var collection in ToolCollections)
-        {
-            var tool = collection.Get(funcName);
-            if (tool != null)
-                return tool;
-        }
-        return null;
+        return ToolCollections
+            .Select(collection => collection.Get(funcName)).OfType<ITool>().FirstOrDefault();
     }
 }

@@ -5,14 +5,13 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Nexus.Core.Agent;
-using Nexus.Core.LLM;
 
-namespace Nexus.Core.Tools.ExternalTool;
+namespace Nexus.Core.Tools.DynamicTool;
 
 /// <summary>
-/// Parameters for executing an external tool script.
+/// Parameters for executing an dynamic tool script.
 /// </summary>
-public sealed record ExternalToolParams : IToolParameter
+public sealed record DynamicToolParams : IToolParameter
 {
     /// <summary>
     /// The runtime to use: "node" for Node.js or "py" for Python.
@@ -60,8 +59,8 @@ public sealed record ExternalToolParams : IToolParameter
 /// The script receives input via stdin (JSON) and should output results via stdout (JSON).
 /// </summary>
 /// <remarks>
-/// This tool is designed to be registered within an <see cref="ExternalToolCollection"/>
-/// which provides a managed environment for user-created external tools.
+/// This tool is designed to be registered within an <see cref="DynamicToolCollection"/>
+/// which provides a managed environment for user-created dynamic tools.
 ///
 /// Scripts follow a simple protocol:
 /// <list type="bullet">
@@ -71,7 +70,7 @@ public sealed record ExternalToolParams : IToolParameter
 ///   <item>The script should exit with code 0 on success, non-zero on failure.</item>
 /// </list>
 /// </remarks>
-public sealed class ExternalToolTool : ToolBase<ExternalToolParams>
+public sealed class DynamicTool : ToolBase<DynamicToolParams>
 {
     private static readonly string[] SupportedRuntimes = ["node", "py"];
 
@@ -79,21 +78,11 @@ public sealed class ExternalToolTool : ToolBase<ExternalToolParams>
     /// Initializes a new instance with custom name and description.
     /// </summary>
     /// <param name="name">The tool name (will be validated for bracket characters by the collection).</param>
-    /// <param name="description">Description of what this external tool does.</param>
-    public ExternalToolTool(string name, string description)
+    /// <param name="description">Description of what this dynamic tool does.</param>
+    public DynamicTool(string name, string description)
     {
         ToolName = name;
         ToolDescription = description;
-    }
-
-    /// <summary>
-    /// Default constructor for <see cref="ToolBase{T}"/> infrastructure.
-    /// Uses a generic name and description.
-    /// </summary>
-    public ExternalToolTool()
-    {
-        ToolName = "external_tool";
-        ToolDescription = "Executes a user-defined script (Node.js or Python) and returns the result.";
     }
 
     private string ToolName { get; }
@@ -107,7 +96,7 @@ public sealed class ExternalToolTool : ToolBase<ExternalToolParams>
 
     /// <inheritdoc />
     public override async Task<ToolResult> ExecuteAsync(
-        ExternalToolParams parameters,
+        DynamicToolParams parameters,
         AgentRuntimeData runtimeData,
         string toolCallId,
         CancellationToken cancellationToken = default)
@@ -122,7 +111,7 @@ public sealed class ExternalToolTool : ToolBase<ExternalToolParams>
 
         // ── Resolve script source ──
         string scriptPath;
-        bool isTempFile = false;
+        var isTempFile = false;
 
         if (parameters.UseInlineScript && !string.IsNullOrWhiteSpace(parameters.ScriptContent))
         {
@@ -173,7 +162,7 @@ public sealed class ExternalToolTool : ToolBase<ExternalToolParams>
             var outputBuilder = new StringBuilder();
             var errorBuilder = new StringBuilder();
 
-            using (cancellationToken.Register(() => { try { process.Kill(); } catch { } }))
+            await using (cancellationToken.Register(() => { try { process.Kill(); } catch { /* ignored */ } }))
             {
                 process.Start();
 

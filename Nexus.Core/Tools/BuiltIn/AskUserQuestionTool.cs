@@ -67,11 +67,8 @@ public sealed class AskUserTool : ToolBase<AskUserParams>
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(parameters.Question))
-            return Task.FromResult(ToolResult.FromError("Question is required. Please provide a question to ask the user."));
-
-        return Task.FromResult(
-            ToolResult.FromInputRequiredInterrupt(parameters.Question)
-        );
+        return Task.FromResult(string.IsNullOrWhiteSpace(parameters.Question) 
+            ? ToolResult.FromError("Question is required. Please provide a question to ask the user.") 
+            : ToolResult.FromInputRequiredInterrupt(parameters.Question));
     }
 }

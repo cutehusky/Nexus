@@ -230,7 +230,7 @@ public static class Demo05_InteractiveAgent
                     reasoningBuilder.Clear();
                     break;
 
-                case ReasoningMessageChunk chunk when chunk.Delta is { Length: > 0 }:
+                case ReasoningMessageContent chunk:
                     reasoningBuilder.Append(chunk.Delta);
                     break;
 
@@ -253,10 +253,6 @@ public static class Demo05_InteractiveAgent
 
                 case TextMessageContent content:
                     textBuilder.Append(content.Delta);
-                    break;
-
-                case TextMessageChunk chunk when chunk.Delta is { Length: > 0 }:
-                    textBuilder.Append(chunk.Delta);
                     break;
 
                 case TextMessageEnd when textBuilder.Length > 0:

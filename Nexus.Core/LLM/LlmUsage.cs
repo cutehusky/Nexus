@@ -9,7 +9,6 @@ namespace Nexus.Core.LLM;
 ///
 /// For per-request usage, only <see cref="InputTokens"/>, <see cref="OutputTokens"/>,
 /// cache/audio fields, and <see cref="Details"/> are populated by the provider.
-/// For run-level usage, <see cref="Requests"/> and <see cref="ToolCalls"/> are also tracked.
 /// </summary>
 public record LlmUsage
 {
@@ -75,7 +74,7 @@ public record LlmUsage
     /// </summary>
     /// <param name="other">The usage to add to this one.</param>
     /// <returns>A new <see cref="LlmUsage"/> with the summed values.</returns>
-    public LlmUsage Add(LlmUsage other)
+    private LlmUsage Add(LlmUsage other)
     {
         if (other == null) throw new ArgumentNullException(nameof(other));
 

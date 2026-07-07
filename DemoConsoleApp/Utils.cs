@@ -65,19 +65,15 @@ public class Utils
         if (agentEvent is ReasoningMessageStart reasoningMsgStart)
         {
             Console.WriteLine(
-                $"\n[ReasoningMessageStart] messageId={reasoningMsgStart.MessageId}, role={reasoningMsgStart.Role}");
+                $"\n[ReasoningMessageStart] messageId={reasoningMsgStart.MessageId}");
             return;
         }
 
-        if (agentEvent is ReasoningMessageChunk reasoningChunk)
+        if (agentEvent is ReasoningMessageContent reasoningChunk)
         {
-            if (reasoningChunk.Delta != null)
-            {
-                Console.ForegroundColor = ConsoleColor.DarkGray;
-                Console.Write(reasoningChunk.Delta);
-                Console.ResetColor();
-            }
-
+            Console.ForegroundColor = ConsoleColor.DarkGray;
+            Console.Write(reasoningChunk.Delta);
+            Console.ResetColor();
             return;
         }
 
@@ -103,7 +99,7 @@ public class Utils
         // ── Text message events ──
         if (agentEvent is TextMessageStart textMsgStart)
         {
-            Console.WriteLine($"\n[TextMessageStart] messageId={textMsgStart.MessageId}, role={textMsgStart.Role}");
+            Console.WriteLine($"\n[TextMessageStart] messageId={textMsgStart.MessageId}");
             return;
         }
 
@@ -121,18 +117,6 @@ public class Utils
             return;
         }
 
-        if (agentEvent is TextMessageChunk textChunk)
-        {
-            if (textChunk.Delta != null)
-            {
-                Console.ForegroundColor = ConsoleColor.White;
-                Console.Write(textChunk.Delta);
-                Console.ResetColor();
-            }
-
-            return;
-        }
-
         // ── Tool call events ──
         if (agentEvent is ToolCallStart toolCallStart)
         {
@@ -146,13 +130,6 @@ public class Utils
             Console.ForegroundColor = ConsoleColor.Cyan;
             Console.Write(toolCallArgs.Delta);
             Console.ResetColor();
-            return;
-        }
-
-        if (agentEvent is ToolCallChunk toolCallChunk)
-        {
-            Console.WriteLine(
-                $"\n[ToolCallChunk] toolCallId={toolCallChunk.ToolCallId}, name={toolCallChunk.ToolCallName}, delta={toolCallChunk.Delta}");
             return;
         }
 

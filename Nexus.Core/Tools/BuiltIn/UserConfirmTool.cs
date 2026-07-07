@@ -73,7 +73,7 @@ public sealed class UserConfirmTool : ToolBase<ConfirmParams>
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(parameters.Prompt))
+        if (string.IsNullOrWhiteSpace(parameters.Prompt))
             return Task.FromResult(ToolResult.FromError("Prompt is required. Please describe what action needs approval."));
         
         return Task.FromResult(ToolResult.FromConfirmationInterrupt(

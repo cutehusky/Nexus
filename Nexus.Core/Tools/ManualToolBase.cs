@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -41,21 +39,21 @@ namespace Nexus.Core.Tools;
 /// // Parameter class defines schema via a static readonly field
 /// internal sealed record class GreetParams : IManualToolParameter
 /// {
-///     public static readonly Dictionary<string, object> Schema = ToolSchema.Object(
+///     public static readonly Dictionary&lt;string, object&gt; Schema = ToolSchema.Object(
 ///         ToolSchema.Prop("name", "The name to greet", required: true)
 ///     );
 ///
 ///     public string Name { get; init; } = string.Empty;
-///     public Dictionary<string, object> BuildSchema() => Schema;
+///     public Dictionary&lt;string, object&gt; BuildSchema() => Schema;
 /// }
 ///
 /// // Tool class defines ToToolDefinition() referencing the static schema
-/// internal sealed class GreetTool : ManualToolBase<GreetParams>
+/// internal sealed class GreetTool : ManualToolBase&lt;GreetParams&gt;
 /// {
 ///     public override string Name => "greet";
 ///     public override string Description => "Greets a person by name.";
 ///
-///     public override Task<ToolResult> ExecuteAsync(GreetParams p, AgentRuntimeData r, CancellationToken ct)
+///     public override Task&lt;ToolResult&gt; ExecuteAsync(GreetParams p, AgentRuntimeData r, CancellationToken ct)
 ///     {
 ///         return Task.FromResult(ToolResult.FromSuccess($"Hello, {p.Name}!"));
 ///     }
@@ -70,8 +68,6 @@ namespace Nexus.Core.Tools;
 /// </example>
 public abstract class ManualToolBase<T> : ITool<T> where T : IManualToolParameter, new()
 {
-    private bool _requiresApproval;
-
     /// <inheritdoc />
     public abstract string Name { get; }
 
@@ -87,21 +83,8 @@ public abstract class ManualToolBase<T> : ITool<T> where T : IManualToolParamete
     /// which executes the tool directly.
     /// Default: <c>false</c> (auto-approve, execute directly).
     /// </summary>
-    public bool RequiresApproval
-    {
-        get => _requiresApproval;
-        set => _requiresApproval = value;
-    }
-
-    /// <summary>
-    /// Sets whether this tool requires user approval before execution.
-    /// Convenience method matching <see cref="Mcp.McpToolWrapper.SetRequiresApproval"/>.
-    /// </summary>
-    public void SetRequiresApproval(bool requiresApproval)
-    {
-        _requiresApproval = requiresApproval;
-    }
-
+    public virtual bool RequiresApproval { get; set; }
+    
     /// <summary>
     /// When overridden in a derived class, executes the tool with the given
     /// strongly-typed parameters.

@@ -23,8 +23,6 @@ public abstract record LlmStreamEvent
 /// <summary>
 /// A delta of text content generated since the last event.
 /// </summary>
-/// <param name="ContentDelta">The text content chunk.</param>
-/// <param name="Index">The index of this event within the stream.</param>
 public sealed record TextDeltaEvent : LlmStreamEvent
 {
     /// <summary>

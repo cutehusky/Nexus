@@ -13,7 +13,6 @@ namespace Nexus.Core.Agent.Messages
     {
         public override MessageRole Role => MessageRole.Assistant;
 
-
         /// <summary>
         /// The tool calls requested by the assistant, if any.
         /// An assistant message can contain multiple tool calls (e.g., weather() and calendar()).

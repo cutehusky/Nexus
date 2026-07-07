@@ -207,7 +207,7 @@ public class OpenAiLlmProvider : ILlmProvider
                 var finishReason = MapFinishReason(update.FinishReason.Value);
 
                 // Emit ToolCallFinished for each completed tool call
-                foreach (var (toolCallIndex, toolCall) in streamedToolCalls)
+                foreach (var (_, toolCall) in streamedToolCalls)
                 {
                     if (!string.IsNullOrEmpty(toolCall.Name))
                     {
@@ -358,7 +358,7 @@ public class OpenAiLlmProvider : ILlmProvider
                             turnToolCalls.Add(ChatToolCall.CreateFunctionToolCall(
                                 tc.Id,
                                 tc.FunctionName,
-                                BinaryData.FromString(tc.FunctionArguments ?? "{}")));
+                                BinaryData.FromString(tc.FunctionArguments)));
                         }
                     }
                     break;
@@ -606,18 +606,18 @@ public class OpenAiLlmProvider : ILlmProvider
     /// </summary>
     private static string? MapFinishReason(ChatFinishReason? reason)
     {
-        if (reason == null) return null;
-
-        if (reason == ChatFinishReason.Stop) return "stop";
-        if (reason == ChatFinishReason.Length) return "length";
-        if (reason == ChatFinishReason.ToolCalls) return "tool_calls";
-        if (reason == ChatFinishReason.ContentFilter) return "content_filter";
-
-        return reason.ToString();
+        return reason switch
+        {
+            null => null,
+            ChatFinishReason.Stop => "stop",
+            ChatFinishReason.Length => "length",
+            ChatFinishReason.ToolCalls => "tool_calls",
+            ChatFinishReason.ContentFilter => "content_filter",
+            _ => reason.ToString()
+        };
     }
     
-    
-    public static LlmUsage? MapUsage(ChatTokenUsage? openAiUsage)
+    private static LlmUsage? MapUsage(ChatTokenUsage? openAiUsage)
     {
         if (openAiUsage == null) return null;
 

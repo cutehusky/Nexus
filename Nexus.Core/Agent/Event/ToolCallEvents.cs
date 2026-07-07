@@ -93,43 +93,7 @@ public class ToolCallResult : EventBase
     public string Content { get; init; } = string.Empty;
 
     /// <summary>
-    /// Optional role identifier, typically "tool" for tool results.
+    /// Role of the reasoning message. Typically, "tool".
     /// </summary>
-    public string? Role { get; init; }
-}
-
-/// <summary>
-/// Convenience event that expands to Start → Args → End automatically.
-/// The ToolCallChunk event lets you omit explicit ToolCallStart and
-/// ToolCallEnd events. The client stream transformer expands chunks into
-/// the standard tool-call triad:
-/// - First chunk for a tool call must include toolCallId and toolCallName
-///   and will emit ToolCallStart (propagating any parentMessageId).
-/// - Each chunk with a delta emits a ToolCallArgs for the current toolCallId.
-/// - ToolCallEnd is emitted automatically when the stream switches to a new
-///   toolCallId or when the stream completes.
-/// </summary>
-public class ToolCallChunk : EventBase
-{
-    public override string Type => "tool_call_chunk";
-
-    /// <summary>
-    /// Optional on later chunks; required on the first chunk of a tool call.
-    /// </summary>
-    public string? ToolCallId { get; init; }
-
-    /// <summary>
-    /// Optional on later chunks; required on the first chunk of a tool call.
-    /// </summary>
-    public string? ToolCallName { get; init; }
-
-    /// <summary>
-    /// Optional ID of the parent message.
-    /// </summary>
-    public string? ParentMessageId { get; init; }
-
-    /// <summary>
-    /// Optional argument data chunk (often a JSON fragment).
-    /// </summary>
-    public string? Delta { get; init; }
+    public string Role { get; init; } = "tool";
 }

@@ -14,7 +14,7 @@ namespace Nexus.Core.Tools;
 /// {
 ///     public string Expression { get; init; } = string.Empty;
 ///
-///     public Dictionary<string, object> BuildSchema()
+///     public Dictionary&lt;string, object&gt; BuildSchema()
 ///     {
 ///         return ToolSchema.Object(
 ///             ToolSchema.Prop("expression", "The arithmetic expression", required: true)

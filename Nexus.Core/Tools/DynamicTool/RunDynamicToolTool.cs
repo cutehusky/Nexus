@@ -2,12 +2,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Nexus.Core.Agent;
 
-namespace Nexus.Core.Tools.ExternalTool;
+namespace Nexus.Core.Tools.DynamicTool;
 
 /// <summary>
-/// Parameters for running a one-off external script.
+/// Parameters for running a one-off dynamic script.
 /// </summary>
-public sealed record RunExternalToolParams : IToolParameter
+public sealed record RunDynamicToolParams : IToolParameter
 {
     /// <summary>
     /// The runtime to use: "node" for Node.js or "py" for Python.
@@ -47,32 +47,32 @@ public sealed record RunExternalToolParams : IToolParameter
 }
 
 /// <summary>
-/// A built-in tool within <see cref="ExternalToolCollection"/> for executing one-off
+/// A built-in tool within <see cref="DynamicToolCollection"/> for executing one-off
 /// Node.js or Python scripts without creating a permanent tool registration.
 /// Useful for quick computations, data transformations, or prototyping.
 /// </summary>
-public sealed class RunExternalToolTool : ToolBase<RunExternalToolParams>
+public sealed class RunDynamicToolTool : ToolBase<RunDynamicToolParams>
 {
     /// <inheritdoc />
-    public override string Name => "run_external_tool";
+    public override string Name => "run_dynamic_tool";
 
     /// <inheritdoc />
     public override string Description =>
         "Executes a one-off Node.js or Python script and returns the result. " +
         "Supply the script as inline content (useInlineScript=true) or reference a file (scriptPath). " +
         "Input is passed via stdin as JSON; the script should output JSON to stdout. " +
-        "For reusable scripts, use create_external_tool to register a named tool instead.";
+        "For reusable scripts, use create_dynamic_tool to register a named tool instead.";
 
     /// <inheritdoc />
     public override async Task<ToolResult> ExecuteAsync(
-        RunExternalToolParams parameters,
+        RunDynamicToolParams parameters,
         AgentRuntimeData runtimeData,
         string toolCallId,
         CancellationToken cancellationToken = default)
     {
-        // Delegate to ExternalToolTool for the actual execution
-        var tool = new ExternalToolTool("_run_internal_", "_internal_");
-        var extParams = new ExternalToolParams
+        // Delegate to DynamicToolTool for the actual execution
+        var tool = new DynamicTool("_run_internal_", "_internal_");
+        var extParams = new DynamicToolParams
         {
             Runtime = parameters.Runtime,
             ScriptPath = parameters.ScriptPath,
