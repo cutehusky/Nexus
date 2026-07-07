@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Context;
 using Nexus.Core.LLM;
@@ -20,9 +21,13 @@ public record ReActConfig : AgentConfig
     public ILlmProvider LlmProvider { get; init; } = null!;
 
     /// <summary>
-    /// The collection of tools available for the agent to use.
+    /// One or more tool collections available for the agent to use.
+    /// Each collection can have its own <see cref="ToolCollection.Name"/> (used as a bracket prefix,
+    /// e.g., <c>[BuiltIn]</c>) and <see cref="ToolCollection.Description"/> (injected into the system prompt).
+    /// When set, this takes precedence over the single <see cref="Tools"/> property.
+    /// If neither is set, an empty default collection is used.
     /// </summary>
-    public ToolCollection Tools { get; init; } = new();
+    public IReadOnlyList<ToolCollection>? ToolCollections { get; init; }
 
     /// <summary>
     /// Optional conversation store for persisting and retrieving message history.

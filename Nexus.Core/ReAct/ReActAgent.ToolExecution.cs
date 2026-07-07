@@ -21,7 +21,10 @@ public partial class ReActAgent<T>
     {
         foreach (var (toolCallId, funcName, funcArgs, assistantMessageId) in runtime.ToolCallsInThisIteration)
         {
-            var tool = Tools.Get(funcName);
+            // ── Resolve tool across all collections ──
+            // The LLM may call with a prefixed name like "[BuiltIn] web_search"
+            // or just "web_search" (backward-compatible).
+            var tool = ResolveTool(funcName);
             ToolResult result;
 
             if (tool != null)
@@ -97,5 +100,23 @@ public partial class ReActAgent<T>
 
             yield return CreateToolCallResult(toolCallId, result.Content ?? result.ErrorMessage ?? "", "tool");
         }
+    }
+
+    // ── Tool resolution across collections ──
+
+    /// <summary>
+    /// Resolves a tool by its name across all <see cref="ToolCollections"/>.
+    /// Returns the first matching tool found (iterates collections in order).
+    /// If multiple collections have a tool with the same name, the first one wins.
+    /// </summary>
+    private ITool? ResolveTool(string funcName)
+    {
+        foreach (var collection in ToolCollections)
+        {
+            var tool = collection.Get(funcName);
+            if (tool != null)
+                return tool;
+        }
+        return null;
     }
 }

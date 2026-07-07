@@ -306,7 +306,7 @@ public partial class ReActAgent<T>
             if (interrupt.Reason == InterruptReasons.ToolCall &&
                 resolution.Status == InterruptResolutionStatus.Resolved)
             {
-                var tool = Tools.Get(toolCall.FunctionName);
+                var tool = ResolveTool(toolCall.FunctionName);
                 ToolResult result;
 
                 if (tool != null)

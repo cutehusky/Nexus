@@ -34,7 +34,6 @@ public static class Demo04_StructuredOutput
         var structConfig = new ReActConfig
         {
             LlmProvider = provider,
-            Tools = new ToolCollection(),
             ModelConfig = structModelConfig,
             MaxIterations = 3,
             SystemPrompt =

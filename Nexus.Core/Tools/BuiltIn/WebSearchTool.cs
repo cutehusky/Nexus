@@ -8,7 +8,7 @@ namespace Nexus.Core.Tools.BuiltIn;
 /// Parameters for the web_search tool.
 /// The LLM specifies a search query and optional result count.
 /// </summary>
-public sealed record WebSearchParams : IToolParameter
+public record WebSearchParams : IToolParameter
 {
     /// <summary>
     /// The web search query string.
@@ -28,7 +28,7 @@ public sealed record WebSearchParams : IToolParameter
 /// Requires a configured search provider (e.g., Tavily, Bing, Google, Brave).
 /// The LLM uses this tool to fetch up-to-date information from the internet.
 /// </summary>
-public sealed class WebSearchTool : ToolBase<WebSearchParams>
+public class WebSearchTool : ToolBase<WebSearchParams>
 {
     public override string Name => "web_search";
     public override string Description =>

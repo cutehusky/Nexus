@@ -36,7 +36,7 @@ public static class Demo03_ToolCall
         var toolConfig = new ReActConfig
         {
             LlmProvider = provider,
-            Tools = toolCollection,
+            ToolCollections = [toolCollection],
             ModelConfig = toolModelConfig,
             MaxIterations = 5,
             SystemPrompt =

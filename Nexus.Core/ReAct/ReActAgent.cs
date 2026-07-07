@@ -55,7 +55,7 @@ public partial class ReActAgent<T> : AgentBase<T>
             config.Logger,
             config.ConversationStore,
             config.StateStorage,
-            config.Tools,
+            config.ToolCollections,
             config.ModelConfig,
             config.IncludeSystemPromptEachRequest)
     {

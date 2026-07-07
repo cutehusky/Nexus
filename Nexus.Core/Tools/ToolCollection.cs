@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using Nexus.Core.LLM;
 
 namespace Nexus.Core.Tools;
@@ -59,19 +60,13 @@ public class ToolCollection : IEnumerable<ITool>
 
     /// <summary>
     /// Converts all registered tools to their LLM tool definitions.
-    /// Used to provide the LLM with available tool schemas.
     /// </summary>
     /// <returns>A read-only list of <see cref="LlmToolDefinition"/> instances.</returns>
     public IReadOnlyList<LlmToolDefinition> ToToolDefinitions()
     {
-        var definitions = new List<LlmToolDefinition>(_tools.Count);
-        foreach (var tool in _tools.Values)
-        {
-            definitions.Add(tool.ToToolDefinition());
-        }
-        return definitions;
+        return _tools.Values.Select(tool => tool.ToToolDefinition()).ToList().AsReadOnly();
     }
-
+    
     /// <summary>
     /// Returns an enumerator that iterates through the registered tools.
     /// </summary>

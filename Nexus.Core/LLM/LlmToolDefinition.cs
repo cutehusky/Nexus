@@ -11,7 +11,7 @@ public record LlmToolDefinition
     /// <summary>
     /// The name of the tool/function.
     /// </summary>
-    public string Name { get; init; } = string.Empty;
+    public string Name { get; init; } = null!;
 
     /// <summary>
     /// A description of what the tool does, used by the LLM to decide when to call it.

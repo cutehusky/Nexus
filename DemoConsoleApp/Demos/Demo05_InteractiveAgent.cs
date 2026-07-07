@@ -64,7 +64,7 @@ public static class Demo05_InteractiveAgent
         var config = new ReActConfig
         {
             LlmProvider = provider,
-            Tools = toolCollection,
+            ToolCollections = [toolCollection],
             ModelConfig = modelConfig,
             MaxIterations = 10,
             ConversationStore = conversationStore,

@@ -47,8 +47,7 @@ public abstract class AgentBase<T> : IAgent<T>
     /// <summary>State storage for persisting/retrieving agent state snapshots (including interrupt info).</summary>
     protected IStateStorage StateStorage { get; }
 
-    /// <summary>The collection of registered tools.</summary>
-    protected ToolCollection Tools { get; }
+    protected IReadOnlyList<ToolCollection> ToolCollections { get; }
 
     /// <summary>Model configuration (temperature, max tokens, sampling, etc.).</summary>
     protected ModelConfig? ModelConfig { get; }
@@ -70,7 +69,7 @@ public abstract class AgentBase<T> : IAgent<T>
     // ── Constructor ──
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="AgentBase{T}"/>.
+    /// Initializes a new instance of the <see cref="AgentBase{T}"/> with multiple tool collections.
     /// </summary>
     protected AgentBase(
         string id,
@@ -78,7 +77,7 @@ public abstract class AgentBase<T> : IAgent<T>
         ILogger? logger,
         IConversation? conversationStore,
         IStateStorage? stateStorage,
-        ToolCollection? tools,
+        IReadOnlyList<ToolCollection>? toolCollections,
         ModelConfig? modelConfig,
         bool includeSystemPromptEachRequest)
     {
@@ -87,7 +86,7 @@ public abstract class AgentBase<T> : IAgent<T>
         Logger = logger ?? NullLogger.Instance;
         ConversationStore = conversationStore ?? new InMemoryConversation();
         StateStorage = stateStorage ?? new InMemoryStateStorage();
-        Tools = tools ?? new ToolCollection();
+        ToolCollections = toolCollections is { Count: > 0 } ? toolCollections : [new ToolCollection()];
         ModelConfig = modelConfig;
         IncludeSystemPromptEachRequest = includeSystemPromptEachRequest;
     }
@@ -250,11 +249,30 @@ public abstract class AgentBase<T> : IAgent<T>
 
     /// <summary>
     /// Builds an <see cref="LlmRequest"/> from the current message list and configuration.
+    /// Aggregates tool definitions from all <see cref="ToolCollections"/> and injects
+    /// collection descriptions into the system prompt.
     /// Delegates model-level settings to <see cref="ModelConfig.ToLlmRequest"/>.
     /// </summary>
     protected LlmRequest BuildLlmRequest(IReadOnlyList<IMessage> messages, bool isFirstRequest, string? traceId = null)
     {
-        var tools = Tools.Count > 0 ? Tools.ToToolDefinitions() : null;
+        // ── Aggregate tool definitions from all collections ──
+        var allDefs = new List<LlmToolDefinition>();
+        var seenNames = new HashSet<string>();
+        foreach (var collection in ToolCollections)
+        {
+            foreach (var def in collection.ToToolDefinitions())
+            {
+                if (!seenNames.Add(def.Name))
+                {
+                    Logger.LogWarning(GetType().Name, $"Duplicate tool name '{def.Name}' found in collection '{collection}'. Skipping this tool definition.");
+                    continue;
+                }
+                allDefs.Add(def);
+            }
+        }
+        var tools = allDefs.Count > 0 ? allDefs : null;
+
+        // ── System prompt ──
         var systemPrompt = isFirstRequest || IncludeSystemPromptEachRequest
             ? Config.SystemPrompt
             : null;

@@ -30,7 +30,6 @@ public static class Demo02_ReActAgent
         var config = new ReActConfig
         {
             LlmProvider = provider,
-            Tools = new ToolCollection(),
             ModelConfig = modelConfig,
             MaxIterations = 3,
             SystemPrompt = "You are a helpful AI assistant. Be concise and accurate.",

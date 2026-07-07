@@ -8,7 +8,7 @@ namespace Nexus.Core.Tools.BuiltIn;
 /// Parameters for the web_fetch tool.
 /// The LLM specifies a URL and optional character limit for the fetched content.
 /// </summary>
-public sealed record WebFetchParams : IToolParameter
+public record WebFetchParams : IToolParameter
 {
     /// <summary>
     /// The URL to fetch content from.
@@ -28,7 +28,7 @@ public sealed record WebFetchParams : IToolParameter
 /// Strips HTML tags and returns readable text. Useful for retrieving documentation,
 /// articles, API responses, or any web-hosted content the LLM needs to read.
 /// </summary>
-public sealed class WebFetchTool : ToolBase<WebFetchParams>
+public class WebFetchTool : ToolBase<WebFetchParams>
 {
     public override string Name => "web_fetch";
     public override string Description =>
