@@ -348,13 +348,23 @@ public partial class ReActAgent<T>
                         $"Interrupts can only be emitted during the initial run, not on resume.");
                 }
 
-                runtime.AddNewMessage(new ToolTextMessage
-                {
-                    ToolCallId = toolCall.Id,
-                    IsSuccess = result.Success,
-                    Content = result.Content ?? "",
-                    Error = result.ErrorMessage
-                });
+                runtime.AddNewMessage(result.SubAgentId != null
+                    ? new SubAgentTextMessage
+                    {
+                        ToolCallId = toolCall.Id,
+                        IsSuccess = result.Success,
+                        Content = result.Content ?? "",
+                        Error = result.ErrorMessage,
+                        SubAgentId = result.SubAgentId,
+                        SubThreadId = result.SubThreadId ?? ""
+                    }
+                    : new ToolTextMessage
+                    {
+                        ToolCallId = toolCall.Id,
+                        IsSuccess = result.Success,
+                        Content = result.Content ?? "",
+                        Error = result.ErrorMessage
+                    });
                 Logger.LogAgentInfo("ReActAgent",
                     $"Resolved interrupt '{resolution.InterruptId}' → " +
                     $"executed tool '{toolCall.Id}' ({toolCall.FunctionName}), " +
@@ -386,6 +396,7 @@ public partial class ReActAgent<T>
 
                 var isResolved = resolution.Status == InterruptResolutionStatus.Resolved;
 
+                // Non-ToolCall interrupts are not sub-agent results; always use ToolTextMessage
                 runtime.AddNewMessage(new ToolTextMessage
                 {
                     ToolCallId = toolCall.Id,

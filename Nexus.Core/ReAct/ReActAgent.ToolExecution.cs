@@ -88,13 +88,23 @@ public partial class ReActAgent<T>
                 yield break; // Stop executing further tools in this iteration
             }
 
-            runtime.AddNewMessage(new ToolTextMessage
-            {
-                ToolCallId = toolCallId,
-                IsSuccess = result.Success,
-                Content = result.Content ?? "",
-                Error = result.ErrorMessage
-            });
+            runtime.AddNewMessage(result.SubAgentId != null
+                ? new SubAgentTextMessage
+                {
+                    ToolCallId = toolCallId,
+                    IsSuccess = result.Success,
+                    Content = result.Content ?? "",
+                    Error = result.ErrorMessage,
+                    SubAgentId = result.SubAgentId,
+                    SubThreadId = result.SubThreadId ?? ""
+                }
+                : new ToolTextMessage
+                {
+                    ToolCallId = toolCallId,
+                    IsSuccess = result.Success,
+                    Content = result.Content ?? "",
+                    Error = result.ErrorMessage
+                });
 
             // Persist after each tool result
             await PersistContextAsync(threadId, runtime, cancellationToken);

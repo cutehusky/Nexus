@@ -45,16 +45,63 @@ public record ToolResult
     public bool IsInterrupted => Interrupt is not null;
 
     /// <summary>
+    /// When non-null, this result was produced by a sub-agent execution.
+    /// The agent loop should create a <see cref="Messages.SubAgentTextMessage"/>
+    /// instead of a regular <see cref="Messages.ToolTextMessage"/> for this result.
+    /// </summary>
+    public string? SubAgentId { get; private init; }
+
+    /// <summary>
+    /// When non-null (<see cref="SubAgentId"/> must also be set), identifies
+    /// the sub-agent's thread that produced this result.
+    /// </summary>
+    public string? SubThreadId { get; private init; }
+
+    /// <summary>
     /// Creates a successful <see cref="ToolResult"/> with the given content.
     /// </summary>
     public static ToolResult FromSuccess(string content) =>
         new() { Success = true, Content = content };
 
     /// <summary>
+    /// Creates a successful <see cref="ToolResult"/> that originated from a sub-agent execution.
+    /// The agent loop will create a <see cref="Messages.SubAgentTextMessage"/> instead of
+    /// a regular <see cref="Messages.ToolTextMessage"/> for this result.
+    /// </summary>
+    /// <param name="content">The text content of the result.</param>
+    /// <param name="subAgentId">The sub-agent identifier that produced this result.</param>
+    /// <param name="subThreadId">The sub-agent's thread identifier.</param>
+    public static ToolResult FromSubAgentSuccess(string content, string subAgentId, string subThreadId) =>
+        new()
+        {
+            Success = true,
+            Content = content,
+            SubAgentId = subAgentId,
+            SubThreadId = subThreadId
+        };
+
+    /// <summary>
     /// Creates a failed <see cref="ToolResult"/> with the given error message.
     /// </summary>
     public static ToolResult FromError(string errorMessage) =>
         new() { Success = false, ErrorMessage = errorMessage };
+
+    /// <summary>
+    /// Creates a failed <see cref="ToolResult"/> that originated from a sub-agent execution.
+    /// The agent loop will create a <see cref="Messages.SubAgentTextMessage"/> instead of
+    /// a regular <see cref="Messages.ToolTextMessage"/> for this result.
+    /// </summary>
+    /// <param name="errorMessage">The error message describing what went wrong.</param>
+    /// <param name="subAgentId">The sub-agent identifier that produced this result.</param>
+    /// <param name="subThreadId">The sub-agent's thread identifier.</param>
+    public static ToolResult FromSubAgentError(string errorMessage, string subAgentId, string subThreadId) =>
+        new()
+        {
+            Success = false,
+            ErrorMessage = errorMessage,
+            SubAgentId = subAgentId,
+            SubThreadId = subThreadId
+        };
 
     /// <summary>
     /// Creates a <see cref="ToolResult"/> that signals an interrupt requiring human input.

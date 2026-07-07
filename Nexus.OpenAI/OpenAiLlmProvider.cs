@@ -1,3 +1,4 @@
+
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -377,12 +378,33 @@ public class OpenAiLlmProvider : ILlmProvider
                         break;
                     }
 
+                    // Handle SubAgentTextMessage (sub-agent tool results) — same format as ToolTextMessage
+                    if (message is SubAgentTextMessage subAgentTextMsg)
+                    {
+                        var content = subAgentTextMsg.IsSuccess
+                            ? subAgentTextMsg.Content
+                            : $"${subAgentTextMsg.Content}[Tool Error] {subAgentTextMsg.Error ?? "Unknown error"}";
+                        messages.Add(ChatMessage.CreateToolMessage(
+                            subAgentTextMsg.ToolCallId,
+                            content));
+                        break;
+                    }
+
                     // Fallback: if ToolMessage without ITextMessage, use empty content
                     if (message is ToolMessage fallbackTool)
                     {
                         messages.Add(ChatMessage.CreateToolMessage(
                             fallbackTool.ToolCallId,
                             string.Empty));
+                        break;
+                    }
+                    
+                    if (message is SubAgentMessage fallbackSubAgent)
+                    {
+                        messages.Add(ChatMessage.CreateToolMessage(
+                            fallbackSubAgent.ToolCallId,
+                            string.Empty));
+                        break;
                     }
                     break;
                 }
