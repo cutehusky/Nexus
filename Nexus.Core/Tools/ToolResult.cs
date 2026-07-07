@@ -82,12 +82,13 @@ public record ToolResult
     /// </summary>
     /// <param name="toolName">The name of the tool requesting approval.</param>
     /// <param name="toolArgs">The JSON-serialized tool arguments to display for review.</param>
-    /// <param name="responseSchema">Optional JSON Schema describing the expected parameter structure.</param>
+    /// <param name="responseSchema">JSON Schema describing the expected parameter structure.</param>
     /// <returns>A <see cref="ToolResult"/> with a tool_call interrupt.</returns>
     public static ToolResult FromToolCallInterrupt(
         string toolName,
         string toolArgs,
-        IReadOnlyDictionary<string, object>? responseSchema = null)
+        IReadOnlyDictionary<string, object>? responseSchema // here is tool args schema
+    )
     {
         var metadata = new Dictionary<string, object>
         {
@@ -101,6 +102,35 @@ public record ToolResult
             Reason = InterruptReasons.ToolCall,
             Message = $"Tool '{toolName}' requires approval before execution.",
             ResponseSchema = responseSchema,
+            Metadata = metadata
+        };
+
+        return FromInterrupt(interrupt);
+    }
+    
+    
+    /// <summary>
+    /// Creates an interrupt signalling that a tool requires the user to execute it locally.
+    /// The UI should display the tool parameters and instructions for local execution.
+    /// Corresponds to <see cref="InterruptReasons.LocalToolCall"/>.
+    /// </summary>
+    public static ToolResult FromLocalToolCallInterrupt(
+        string toolName,
+        string toolArgs
+    )
+    {
+        var metadata = new Dictionary<string, object>
+        {
+            ["toolName"] = toolName,
+            ["toolArgs"] = toolArgs
+        };
+
+        // this tool execute locally, so we use a different interrupt reason to indicate that the user needs to execute it
+        var interrupt = new ToolInterrupt
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Reason = InterruptReasons.LocalToolCall,
+            Message = $"Tool '{toolName}' requires execute",
             Metadata = metadata
         };
 
@@ -236,7 +266,7 @@ public class ToolInterrupt
     /// It must have following key-value pairs:
     /// - "functionName": Name of the tool name triggering the interrupt (string)
     /// - "funcArgs": JSON-serialized tool arguments triggering the interrupt (string)
-    /// For type of tool call interrupt (Reason = "tool_call"), the metadata must also include:
+    /// For type of tool call interrupt (Reason = "tool_call") or local tool call interrupt (Reason = "local_tool_call"), the metadata must also include:
     /// - "toolName": Name of the tool being called (string)
     /// - "toolArgs": JSON-serialized tool arguments (string)
     /// For type of selection interrupt (Reason = "select_option"), the metadata must also include:

@@ -21,8 +21,6 @@ public static class ToolSchema
 
         foreach (var prop in properties)
         {
-            if (prop == null) continue;
-
             var name = prop.GetValueOrDefault("__name") as string;
             var isRequired = prop.GetValueOrDefault("__required") is true;
 
@@ -141,8 +139,6 @@ public static class ToolSchema
 
         foreach (var prop in properties)
         {
-            if (prop == null) continue;
-
             var childName = prop.GetValueOrDefault("__name") as string;
             var isChildRequired = prop.GetValueOrDefault("__required") is true;
 

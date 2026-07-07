@@ -104,7 +104,7 @@ public abstract class ToolBase<T> : ITool<T> where T : IToolParameter, new()
             // ── Approval mode: return interrupt for user review ──
             if (await CheckNeedApprovalAsync(parsed ?? new T(), runtimeData, toolCallId, cancellationToken))
             {
-                return ToolResult.FromToolCallInterrupt(Name, parameters);
+                return ToolResult.FromToolCallInterrupt(Name, parameters, ToToolDefinition().Parameters);
             }
             
             // ── Auto-approve mode: execute directly ──

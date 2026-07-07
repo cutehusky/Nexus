@@ -151,7 +151,7 @@ public abstract class ManualToolBase<T> : ITool<T> where T : IManualToolParamete
             // ── Approval mode: return interrupt for user review ──
             if (await CheckNeedApprovalAsync(parsed ?? new T(), runtimeData, toolCallId, cancellationToken).ConfigureAwait(false))
             {
-                return ToolResult.FromToolCallInterrupt(Name, parameters);
+                return ToolResult.FromToolCallInterrupt(Name, parameters, ToToolDefinition().Parameters);
             }
             
             // ── Auto-approve mode: execute directly ──
