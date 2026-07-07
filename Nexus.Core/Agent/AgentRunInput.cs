@@ -25,7 +25,7 @@ public class AgentRunInput
     /// <summary>
     /// The new input messages (typically user messages) to process in this run.
     /// </summary>
-    public IReadOnlyList<UserMessage> InputMessages { get; set; } = System.Array.Empty<UserMessage>();
+    public IReadOnlyList<MessageBase> InputMessages { get; init; } = [];
 
     /// <summary>
     /// When resuming an interrupted run, contains the resolved responses

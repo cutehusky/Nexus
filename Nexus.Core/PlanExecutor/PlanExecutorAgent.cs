@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
-using System.Threading.Tasks;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
@@ -70,6 +69,8 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             config.IncludeSystemPromptEachRequest)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
+        if (_config.AgentRegistry == null)
+            throw new ArgumentNullException(nameof(config), $"{nameof(PlanExecutorConfig)}.{nameof(PlanExecutorConfig.AgentRegistry)} is required.");
         if (_config.PlannerLlmProvider == null)
             throw new ArgumentNullException(nameof(config), $"{nameof(PlanExecutorConfig)}.{nameof(PlanExecutorConfig.PlannerLlmProvider)} is required.");
     }
@@ -115,17 +116,18 @@ public class PlanExecutorAgent<T> : AgentBase<T>
                 plannerReActConfig);
 
             var planContext = globalState.FormatPlanForPrompt();
-            var planContextMessage = new SystemMessage
-            {
-                Content = $"[Current Plan State]\n{planContext}"
-            };
-
             var plannerInput = new AgentRunInput
             {
                 RunId = $"{input.RunId}_outer_{globalState.OuterIteration}",
                 InputMessages = globalState.OuterIteration == 1
                     ? input.InputMessages
-                    : new[] { new UserTextMessage { Content = "Review the step results below and decide what to do next." } }
+                    : [
+                        new SystemMessage
+                        {
+                            Content = $"[Current Plan State]\n{planContext}"
+                        },
+                        new UserTextMessage { Content = "Review the step results below and decide what to do next." }
+                    ]
             };
 
             // Stream the planner's ReAct loop
@@ -190,22 +192,10 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 step.Status = StepStatus.InProgress;
-
-                if (_config.AgentRegistry == null)
+                await foreach (var execEvent in _config.AgentRegistry.ExecuteStepAsync(step, threadId, cancellationToken))
                 {
-                    await foreach (var execEvent in ExecuteStepDirectlyAsync(step, threadId, globalState, cancellationToken))
-                    {
-                        yield return execEvent;
-                    }
+                    yield return execEvent;
                 }
-                else
-                {
-                    await foreach (var execEvent in _config.AgentRegistry.ExecuteStepAsync(step, threadId, cancellationToken))
-                    {
-                        yield return execEvent;
-                    }
-                }
-
                 await PersistContextAsync(threadId, globalState, cancellationToken);
             }
 
@@ -213,6 +203,12 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             await PersistContextAsync(threadId, globalState, cancellationToken);
         }
 
+        
+        if (TryGetOutput(globalState.FinalAggregatedResult, out var finalResult))
+        {
+            yield return CreateRunFinished("success", finalResult, globalState.TotalUsage);
+        }
+        
         // ── Max outer iterations reached ──
         Logger.LogAgentError("PlanExecutorAgent", $"Max outer iterations ({_config.MaxOuterIterations}) reached. Producing fallback.", globalState);
         var fallbackOutput = globalState.FormatPlanForPrompt();
@@ -224,64 +220,6 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         {
             yield return CreateRunError("Maximum iterations reached without a final answer.", code: "max_iterations", usage: globalState.TotalUsage);
         }
-    }
-
-    // ── Direct step execution (fallback when no IAgentRegistry is configured) ──
-
-    private async IAsyncEnumerable<IEvent> ExecuteStepDirectlyAsync(
-        PlanStepState step,
-        string threadId,
-        AdvancedPlanRuntimeData globalState,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        Logger.LogAgentInfo("PlanExecutorAgent", $"Executing step directly: {step.Description}", globalState);
-
-        var executorRuntime = new AgentRuntimeData
-        {
-            ThreadId = threadId,
-            RunId = $"{globalState.RunId}_step_{step.Id}"
-        };
-
-        executorRuntime.AddNewMessage(new UserTextMessage
-        {
-            Content = step.Description
-        });
-
-        var executorModelConfig = _config.ModelConfig ?? new ModelConfig();
-        var llmRequest = executorModelConfig.ToLlmRequest(
-            executorRuntime.Messages,
-            tools: BuildExecutorToolDefinitions(),
-            systemPrompt: "Execute the given step using the available tools. Provide a clear result.",
-            traceId: globalState.TraceId);
-
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var loggedStream = Logger.LogLlmStream("PlanExecutorAgent-Step", _config.PlannerLlmProvider.StreamAsync(llmRequest, cancellationToken), cancellationToken);
-        await foreach (var streamEvent in loggedStream)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            foreach (var e in LlmEventDispatcher.Dispatch(streamEvent, executorRuntime))
-                yield return e;
-        }
-
-        if (!executorRuntime.HasToolCallsInThisIteration)
-        {
-            foreach (var msg in executorRuntime.Messages)
-            {
-                if (msg is AssistantTextMessage textMsg)
-                {
-                    step.ExecutionOutput = textMsg.Content;
-                    step.Status = StepStatus.Completed;
-                    yield break;
-                }
-            }
-            step.ExecutionOutput = "(no output)";
-            step.Status = StepStatus.Completed;
-            yield break;
-        }
-
-        step.ExecutionOutput = "(tools executed - full tool execution not implemented in fallback)";
-        step.Status = StepStatus.Completed;
     }
 
     // ── Build planner ReAct config ──

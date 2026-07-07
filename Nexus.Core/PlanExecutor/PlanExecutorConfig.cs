@@ -70,7 +70,7 @@ public record PlanExecutorConfig : AgentConfig
     /// Registry that routes plan steps to the appropriate specialized sub-agent.
     /// Required for the executor phase.
     /// </summary>
-    public IAgentRegistry? AgentRegistry { get; init; }
+    public IAgentRegistry AgentRegistry { get; init; } = null!;
 
     // ── Iteration limits (multi-layer meltdown protection) ──
 
