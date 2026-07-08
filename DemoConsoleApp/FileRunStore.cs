@@ -1,20 +1,21 @@
+
 using System.Text.Json;
+using Nexus.Core.Agent.Context;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
 
 namespace DemoConsoleApp;
 
 /// <summary>
-/// File-based implementation of <see cref="Nexus.Core.Agent.Context.IConversation"/>.
-/// Stores conversation messages per thread as JSON files in a configurable directory.
-/// Each thread gets its own file: <c>{dataDir}/{threadId}.json</c>.
-/// Messages survive process restarts — useful for continuing conversations across sessions.
+/// File-based implementation of <see cref="IRunStore"/>.
+/// Stores <see cref="RunRecord"/> instances as individual JSON files in a configurable directory.
+/// Each run gets its own file: <c>{dataDir}/{runId}.json</c>.
+/// Runs survive process restarts — useful for continuing conversations across sessions.
 ///
-/// Uses manual <see cref="JsonDocument"/> conversion for polymorphic message types,
-/// avoiding any custom <see cref="System.Text.Json.Serialization.JsonConverter"/> to
-/// prevent infinite recursion in System.Text.Json.
+/// <para>Supports run branching via <see cref="RunRecord.ParentRunId"/> and
+/// message aggregation across the parent chain.</para>
 /// </summary>
-public sealed class FileConversation : Nexus.Core.Agent.Context.IConversation
+public sealed class FileRunStore : IRunStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,64 +26,158 @@ public sealed class FileConversation : Nexus.Core.Agent.Context.IConversation
     private readonly string _dataDir;
     private readonly object _lock = new();
 
-    public FileConversation(string dataDir = "data/conversations")
+    /// <summary>
+    /// Initializes a new instance of <see cref="FileRunStore"/>.
+    /// </summary>
+    /// <param name="dataDir">Directory where run files are stored. Created if it doesn't exist.</param>
+    public FileRunStore(string dataDir = "data/runs")
     {
         _dataDir = dataDir;
         Directory.CreateDirectory(_dataDir);
     }
 
-    private string GetFilePath(string threadId) =>
-        Path.Combine(_dataDir, $"{SanitizeThreadId(threadId)}.json");
+    private string GetFilePath(string threadId, string runId) =>
+        Path.Combine(_dataDir, SanitizeId(threadId), $"{SanitizeId(runId)}.json");
 
-    private static string SanitizeThreadId(string threadId)
+    private static string SanitizeId(string id)
     {
         var invalid = Path.GetInvalidFileNameChars();
-        return string.Concat(threadId.Select(ch => invalid.Contains(ch) ? '_' : ch));
+        return string.Concat(id.Select(ch => invalid.Contains(ch) ? '_' : ch));
     }
 
-    public Task<IEnumerable<IMessage>> GetMessagesAsync(string threadId)
+    /// <inheritdoc />
+    public Task<RunRecord?> GetRunAsync(string threadId, string runId)
     {
         lock (_lock)
         {
-            var path = GetFilePath(threadId);
+            var path = GetFilePath(threadId, runId);
             if (!File.Exists(path))
-                return Task.FromResult(Enumerable.Empty<IMessage>());
+                return Task.FromResult<RunRecord?>(null);
 
             var json = File.ReadAllText(path);
-            var doc = JsonDocument.Parse(json);
-            var messages = DeserializeMessages(doc.RootElement);
-            return Task.FromResult(messages.AsEnumerable());
+            var run = DeserializeRunRecord(json);
+            return Task.FromResult(run);
         }
     }
 
-    public Task AddMessagesAsync(string threadId, IEnumerable<IMessage> messages)
+    /// <inheritdoc />
+    public Task SaveRunAsync(RunRecord run)
     {
         lock (_lock)
         {
-            var path = GetFilePath(threadId);
-            var allMessages = new List<IMessage>();
-
-            if (File.Exists(path))
-            {
-                var json = File.ReadAllText(path);
-                var doc = JsonDocument.Parse(json);
-                allMessages.AddRange(DeserializeMessages(doc.RootElement));
-            }
-
-            allMessages.AddRange(messages);
-
-            var jsonArray = SerializeMessages(allMessages);
-            File.WriteAllText(path, jsonArray);
-
+            var path = GetFilePath(run.ThreadId, run.RunId);
+            var dir = Path.GetDirectoryName(path);
+            if (dir != null) Directory.CreateDirectory(dir);
+            var json = SerializeRunRecord(run);
+            File.WriteAllText(path, json);
             return Task.CompletedTask;
         }
     }
 
-    // ── Manual serialization (no JsonConverter involved) ──
+    /// <inheritdoc />
+    public Task<IReadOnlyList<IMessage>> GetAggregatedMessagesAsync(string threadId, string runId)
+    {
+        lock (_lock)
+        {
+            var messages = new List<IMessage>();
+            var chain = new List<RunRecord>();
 
-    private static List<IMessage> DeserializeMessages(JsonElement array)
+            // Walk up the parent chain to collect all runs in order
+            string? currentId = runId;
+            while (currentId != null)
+            {
+                var path = GetFilePath(threadId, currentId);
+                if (File.Exists(path))
+                {
+                    var json = File.ReadAllText(path);
+                    var run = DeserializeRunRecord(json);
+                    if (run != null)
+                    {
+                        chain.Add(run);
+                        currentId = run.ParentRunId;
+                        continue;
+                    }
+                }
+                break;
+            }
+
+            // Reverse to get chronological order (parent first → child last)
+            chain.Reverse();
+
+            foreach (var run in chain)
+            {
+                messages.AddRange(run.Messages);
+            }
+
+            return Task.FromResult<IReadOnlyList<IMessage>>(messages.AsReadOnly());
+        }
+    }
+
+    // ── Serialization ──
+
+    private static string SerializeRunRecord(RunRecord run)
+    {
+        var messagesJson = SerializeMessages(run.Messages);
+        var snapshotJson = JsonSerializer.Serialize(run.StateSnapshot, JsonOptions);
+        var checkpointJson = run.Checkpoint != null
+            ? JsonSerializer.Serialize(run.Checkpoint, JsonOptions)
+            : "null";
+
+        // Build a flat JSON with messages array + state + metadata + checkpoint
+        return $$"""
+{
+  "runId": {{JsonSerializer.Serialize(run.RunId)}},
+  "parentRunId": {{JsonSerializer.Serialize(run.ParentRunId)}},
+  "threadId": {{JsonSerializer.Serialize(run.ThreadId)}},
+  "isFinished": {{JsonSerializer.Serialize(run.IsFinished)}},
+  "stateSnapshot": {{snapshotJson}},
+  "checkpoint": {{checkpointJson}},
+  "messages": {{messagesJson}}
+}
+""";
+    }
+
+    private static RunRecord? DeserializeRunRecord(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        var run = new RunRecord
+        {
+            RunId = GetString(root, "runId") ?? "",
+            ParentRunId = GetString(root, "parentRunId"),
+            ThreadId = GetString(root, "threadId") ?? "",
+            IsFinished = root.TryGetProperty("isFinished", out var finished) && finished.GetBoolean(),
+            Messages = DeserializeMessages(root, "messages"),
+        };
+
+        if (root.TryGetProperty("stateSnapshot", out var snapshotElement))
+        {
+            var snapshot = JsonSerializer.Deserialize<AgentRunSnapshot>(
+                snapshotElement.GetRawText(), JsonOptions);
+            if (snapshot != null)
+                run.StateSnapshot = snapshot;
+        }
+
+        if (root.TryGetProperty("checkpoint", out var checkpointElement) &&
+            checkpointElement.ValueKind == JsonValueKind.Object)
+        {
+            var checkpoint = JsonSerializer.Deserialize<AgentCheckpoint>(
+                checkpointElement.GetRawText(), JsonOptions);
+            run.Checkpoint = checkpoint;
+        }
+
+        return run;
+    }
+
+    // ── Message serialization (same approach as FileConversation) ──
+
+    private static List<IMessage> DeserializeMessages(JsonElement root, string propertyName)
     {
         var messages = new List<IMessage>();
+        if (!root.TryGetProperty(propertyName, out var array))
+            return messages;
+
         foreach (var element in array.EnumerateArray())
         {
             var msg = DeserializeMessage(element);
@@ -111,24 +206,22 @@ public sealed class FileConversation : Nexus.Core.Agent.Context.IConversation
 
     private static UserTextMessage DeserializeUserTextMessage(JsonElement obj)
     {
-        var msg = new UserTextMessage
+        return new UserTextMessage
         {
             Content = GetString(obj, "content") ?? "",
             Id = GetString(obj, "id") ?? Guid.NewGuid().ToString("N"),
             Timestamp = TryGetDateTime(obj, "timestamp") ?? DateTime.UtcNow,
         };
-        return msg;
     }
 
     private static AssistantTextMessage DeserializeAssistantTextMessage(JsonElement obj)
     {
-        var msg = new AssistantTextMessage
+        return new AssistantTextMessage
         {
             Content = GetString(obj, "content") ?? "",
             Id = GetString(obj, "id") ?? Guid.NewGuid().ToString("N"),
             Timestamp = TryGetDateTime(obj, "timestamp") ?? DateTime.UtcNow,
         };
-        return msg;
     }
 
     private static AssistantMessage DeserializeAssistantMessage(JsonElement obj)
@@ -165,7 +258,7 @@ public sealed class FileConversation : Nexus.Core.Agent.Context.IConversation
 
     private static ToolTextMessage DeserializeToolTextMessage(JsonElement obj)
     {
-        var msg = new ToolTextMessage
+        return new ToolTextMessage
         {
             ToolCallId = GetString(obj, "toolCallId") ?? GetString(obj, "ToolCallId") ?? "",
             IsSuccess = !(obj.TryGetProperty("isSuccess", out var success) && success.ValueKind == JsonValueKind.False) &&
@@ -175,10 +268,9 @@ public sealed class FileConversation : Nexus.Core.Agent.Context.IConversation
             Id = GetString(obj, "id") ?? Guid.NewGuid().ToString("N"),
             Timestamp = TryGetDateTime(obj, "timestamp") ?? DateTime.UtcNow,
         };
-        return msg;
     }
 
-    private static string SerializeMessages(List<IMessage> messages)
+    private static string SerializeMessages(IReadOnlyList<IMessage> messages)
     {
         using var stream = new MemoryStream();
         using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
@@ -244,9 +336,6 @@ public sealed class FileConversation : Nexus.Core.Agent.Context.IConversation
     private static string? GetString(JsonElement obj, string propertyName)
     {
         if (obj.TryGetProperty(propertyName, out var prop) && prop.ValueKind == JsonValueKind.String)
-            return prop.GetString();
-        // Also try with different casing
-        if (obj.TryGetProperty(propertyName, out prop) && prop.ValueKind == JsonValueKind.String)
             return prop.GetString();
         return null;
     }

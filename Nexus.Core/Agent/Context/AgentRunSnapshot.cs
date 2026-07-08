@@ -6,25 +6,9 @@ namespace Nexus.Core.Agent.Context;
 /// Represents a snapshot of an agent's runtime state at a given point.
 /// Carries conversation messages, state data, pending interrupts,
 /// and a general-purpose key-value store.
-/// Used by <see cref="IStateStorage"/> to persist agent context across runs.
 /// </summary>
 public class AgentRunSnapshot
 {
-    /// <summary>
-    /// The conversation thread this snapshot belongs to.
-    /// </summary>
-    public string ThreadId { get; set; } = string.Empty;
-
-    /// <summary>
-    /// The unique identifier for this run.
-    /// </summary>
-    public string RunId { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Optional parent run ID for branching/time travel.
-    /// </summary>
-    public string? ParentRunId { get; set; }
-
     /// <summary>
     /// Contains the interrupts that caused the previous run to pause.
     /// Empty list means no pending interrupts.
@@ -65,4 +49,17 @@ public class AgentRunSnapshot
     public bool Delete(string key) => _store.Remove(key);
     
     public IReadOnlyDictionary<string, object> GetAll() => _store;
+    
+    public AgentRunSnapshot Clone()
+    {
+        var clone = new AgentRunSnapshot
+        {
+            PendingInterrupts = new List<Interrupt>(PendingInterrupts)
+        };
+        foreach (var kvp in _store)
+        {
+            clone._store[kvp.Key] = kvp.Value;
+        }
+        return clone;
+    }
 }

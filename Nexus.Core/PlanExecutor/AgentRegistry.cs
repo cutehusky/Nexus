@@ -104,7 +104,7 @@ public class AgentRegistry : IAgentRegistry
     /// <inheritdoc />
     public async IAsyncEnumerable<IEvent> ExecuteStepAsync(
         PlanStepState step,
-        AdvancedPlanRuntimeData planState,
+        PlanExecutorAgentRuntimeData planExecutorAgentState,
         string threadId,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -160,7 +160,7 @@ public class AgentRegistry : IAgentRegistry
         // Build the executor input using the "global in System, local in User" pattern.
         // SystemMessage carries the structured plan context (all steps, statuses, results).
         // UserMessage carries only the current step — the immediate action trigger.
-        var planContext = planState.FormatPlanForPrompt();
+        var planContext = planExecutorAgentState.FormatPlanForPrompt();
         var stepInput = new AgentRunInput
         {
             RunId = $"{threadId}_step_{step.Id}",
@@ -201,13 +201,18 @@ public class AgentRegistry : IAgentRegistry
         var executorResult = await executorResultTask;
         var stepResult = executorResult.Result;
         var stepSucceeded = executorResult.Success;
-        string? stepError = null;
-        if (!stepSucceeded)
+
+        // ── Step 3a: Handle interrupt outcomes ──
+        // When the sub-agent run was interrupted (e.g., waiting for human input),
+        // keep the step as InProgress so it can be resumed later.
+        // The outer PlanExecutorAgent will detect the RunFinished<string> with
+        // "interrupt" outcome in the event stream and propagate it.
+        if (executorResult.Outcome?.Type == "interrupt")
         {
-            stepError = executorResult.ErrorMessage
-                        ?? (executorResult.Outcome?.Type != null && executorResult.Outcome.Type != "success"
-                            ? $"Agent run outcome is '{executorResult.Outcome.Type}' (not success)"
-                            : "Step execution failed with unknown error");
+            step.Status = StepStatus.InProgress;
+            _logger.LogInfo("AgentRegistry",
+                $"Step '{step.Id}' ({step.Description}) interrupted. Keeping step in-progress for resume.");
+            yield break;
         }
 
         // ── Step 4: Update step state ──
@@ -223,6 +228,11 @@ public class AgentRegistry : IAgentRegistry
                 break;
             default:
             {
+                var stepError = executorResult.ErrorMessage;
+                if (stepError == null && executorResult.Outcome?.Type != null && executorResult.Outcome.Type != "success")
+                {
+                    stepError = $"Agent run outcome is '{executorResult.Outcome.Type}' (not success)";
+                }
                 step.ErrorMessage = stepError ?? "Step execution failed with unknown error";
                 step.Status = StepStatus.Failed;
                 if (stepResult != null)
@@ -258,8 +268,7 @@ public class AgentRegistry : IAgentRegistry
                 "You are an agent router. Your only job is to select the best agent for a given task. " +
                 "Review the step description and the available agents below, then output the selected agent's ID.",
             Logger = _logger,
-            ConversationStore = _routerConfig.ConversationStore,
-            StateStorage = _routerConfig.StateStorage,
+            RunStore = _routerConfig.RunStore,
             MaxIterations = 3,
             IncludeSystemPromptEachRequest = true,
         };

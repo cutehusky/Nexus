@@ -39,7 +39,7 @@ public class SingleAgentRegistry : IAgentRegistry
     /// <inheritdoc />
     public async IAsyncEnumerable<IEvent> ExecuteStepAsync(
         PlanStepState step,
-        AdvancedPlanRuntimeData planState,
+        PlanExecutorAgentRuntimeData planExecutorAgentState,
         string threadId,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -51,7 +51,7 @@ public class SingleAgentRegistry : IAgentRegistry
         // Build the executor input using the "global in System, local in User" pattern.
         // SystemMessage carries the structured plan context (all steps, statuses, results).
         // UserMessage carries only the current step — the immediate action trigger.
-        var planContext = planState.FormatPlanForPrompt();
+        var planContext = planExecutorAgentState.FormatPlanForPrompt();
         var input = new AgentRunInput
         {
             RunId = $"{threadId}_step_{step.Id}",
@@ -93,13 +93,16 @@ public class SingleAgentRegistry : IAgentRegistry
         var agentResult = await resultTask;
         var stepResult = agentResult.Result;
         var stepSucceeded = agentResult.Success;
-        string? stepError = null;
-        if (!stepSucceeded)
+
+        // ── Handle interrupt outcomes ──
+        // When the sub-agent run was interrupted (e.g., waiting for human input),
+        // keep the step as InProgress so it can be resumed later.
+        if (agentResult.Outcome?.Type == "interrupt")
         {
-            stepError = agentResult.ErrorMessage
-                        ?? (agentResult.Outcome?.Type != null && agentResult.Outcome.Type != "success"
-                            ? $"Agent run outcome is '{agentResult.Outcome.Type}' (not success)"
-                            : "Step execution failed with unknown error");
+            step.Status = StepStatus.InProgress;
+            _logger?.LogInfo("SingleAgentRegistry",
+                $"Step '{step.Id}' ({step.Description}) interrupted. Keeping step in-progress for resume.");
+            yield break;
         }
 
         switch (stepSucceeded)
@@ -114,6 +117,12 @@ public class SingleAgentRegistry : IAgentRegistry
                 step.Status = StepStatus.Completed;
                 break;
             default:
+            {
+                var stepError = agentResult.ErrorMessage;
+                if (stepError == null && agentResult.Outcome?.Type != null && agentResult.Outcome.Type != "success")
+                {
+                    stepError = $"Agent run outcome is '{agentResult.Outcome.Type}' (not success)";
+                }
                 step.ErrorMessage = stepError ?? "Step execution failed with unknown error";
                 step.Status = StepStatus.Failed;
                 if (stepResult != null)
@@ -121,6 +130,7 @@ public class SingleAgentRegistry : IAgentRegistry
                     step.ExecutionOutput = stepResult;
                 }
                 break;
+            }
         }
     }
 }

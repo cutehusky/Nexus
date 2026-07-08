@@ -28,17 +28,11 @@ public record ReActConfig : AgentConfig
     public IReadOnlyList<ToolCollection>? ToolCollections { get; init; }
 
     /// <summary>
-    /// Optional conversation store for persisting and retrieving message history.
-    /// When not set, an in-memory store (<see cref="InMemoryConversation"/>) is used by default.
+    /// Optional unified run store for per-run message, state, and checkpoint persistence.
+    /// Supports run branching via parent-run chain and crash-recovery checkpoints.
+    /// When not set, <see cref="AgentBase{T}"/> creates a default <see cref="InMemoryRunStore"/>.
     /// </summary>
-    public IConversation? ConversationStore { get; init; }
-
-    /// <summary>
-    /// Optional state storage for persisting and retrieving agent state snapshots.
-    /// Used to store interrupt context across runs so that resolved interrupts
-    /// can be correlated during resume. If not set, a no-op implementation is used.
-    /// </summary>
-    public IStateStorage? StateStorage { get; init; }
+    public IRunStore? RunStore { get; init; }
 
     /// <summary>
     /// Optional diagnostic logger for LLM and agent operations.

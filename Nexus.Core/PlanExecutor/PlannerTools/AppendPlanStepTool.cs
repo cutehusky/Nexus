@@ -21,7 +21,7 @@ public class AppendPlanStepTool : ToolBase<AppendPlanStepTool.Parameters>
     /// <inheritdoc />
     public override Task<ToolResult> ExecuteAsync(Parameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken)
     {
-        if (runtimeData is AdvancedPlanRuntimeData advanced)
+        if (runtimeData is PlanExecutorAgentRuntimeData advanced)
         {
             var step = advanced.AppendStep(parameters.Description, parameters.StepType);
             var result = ToolResult.FromSuccess($"Step #{advanced.PlanSteps.Count} added: {parameters.Description}");

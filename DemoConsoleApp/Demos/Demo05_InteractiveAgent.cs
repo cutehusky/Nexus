@@ -33,16 +33,14 @@ public static class Demo05_InteractiveAgent
         AnsiConsole.Write(new Rule("[yellow]Spectre.Console[/]") { Justification = Justify.Center });
         AnsiConsole.WriteLine();
 
-        // ── File-based Storage ──
-        var conversationStore = new FileConversation("data/conversations");
-        var stateStorage = new FileStateStorage("data/states");
+        // ── File-based Run Store (unified messages + state + checkpoint) ──
+        var runStore = new FileRunStore("data/runs");
 
         // Show storage info
         var storagePanel = new Panel(
                 new Markup(
-                    $"[grey]Conversations:[/] [cyan]{Path.GetFullPath("data/conversations")}[/]\n" +
-                    $"[grey]State files:  [/] [cyan]{Path.GetFullPath("data/states")}[/]"))
-            .Header("[yellow]💾 File-Based Storage[/]")
+                    $"[grey]Run data:[/] [cyan]{Path.GetFullPath("data/runs")}[/]"))
+            .Header("[yellow]💾 File-Based Storage (IRunStore)[/]")
             .HeaderAlignment(Justify.Left)
             .BorderColor(Color.Yellow)
             .Border(BoxBorder.Rounded)
@@ -67,8 +65,7 @@ public static class Demo05_InteractiveAgent
             ToolCollections = [toolCollection],
             ModelConfig = modelConfig,
             MaxIterations = 10,
-            ConversationStore = conversationStore,
-            StateStorage = stateStorage,
+            RunStore = runStore,
             SystemPrompt =
                 "You are a helpful AI assistant with access to tools. When asked questions that require " +
                 "real-time data or computation, use the available tools to get accurate answers.\n\n" +
@@ -95,7 +92,7 @@ public static class Demo05_InteractiveAgent
 
         // ── Session management ──
         var currentSession = $"session-{DateTime.Now:yyyyMMdd}";
-        var sessionDir = Path.GetFullPath("data/conversations");
+        var sessionDir = Path.GetFullPath("data/runs");
 
         AnsiConsole.MarkupLine(
             $"[grey]Session: [bold yellow]{Markup.Escape(currentSession)}[/] — " +

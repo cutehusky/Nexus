@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Nexus.Core.Agent.Context;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
@@ -11,13 +12,27 @@ namespace Nexus.Core.Agent;
 /// This class is a pure data store — it only stores data and provides
 /// data manipulation operations. It does NOT create or expose event objects.
 /// Event creation is the responsibility of <see cref="AgentBase{T}"/>.
+///
+/// <para>Message layering:</para>
+/// <list type="bullet">
+///   <item><see cref="_messages"/> — cached full conversation (parent chain + current run messages).
+///   Used to build LLM requests. Set via <see cref="SetMessages"/> at load time.</item>
+///   <item><see cref="CurrentRun"/>.<see cref="RunRecord.Messages"/> — messages generated
+///   ONLY in this run. Persisted via <see cref="IRunStore"/>.</item>
+///   <item><see cref="NewMessages"/> — delta tracking for persistence.</item>
+/// </list>
 /// </summary>
 public class AgentRuntimeData
 {
     // ── Private fields ──
 
-    private readonly List<IMessage> _messages = new();
-    private readonly List<IMessage> _newMessages = new();
+    /// <summary>
+    /// Cached full conversation: parent chain messages + current run messages.
+    /// Set by <see cref="SetMessages"/> and appended to by <see cref="AddNewMessages"/> / <see cref="AddNewMessage"/>.
+    /// Used to build LLM requests — this is NOT persisted directly.
+    /// </summary>
+    private readonly List<IMessage> _messages = [];
+
     private readonly List<(string Id, string Name, string Arguments, string MessageId)> _toolCallsInThisIteration = new(); 
     private readonly MessageBuilder _textMessage = new(); 
     private readonly MessageBuilder _reasoningMessage = new();
@@ -26,15 +41,9 @@ public class AgentRuntimeData
 
     /// <summary>
     /// The working message list built from conversation history + new input + assistant/tool responses.
+    /// This is the cached full conversation including parent chain messages.
     /// </summary>
     public IReadOnlyList<IMessage> Messages => _messages;
-
-    /// <summary>
-    /// Tracks only newly-added messages (not history/input).
-    /// Used by persistence logic to persist only deltas.
-    /// Cleared after each persist call.
-    /// </summary>
-    public IReadOnlyList<IMessage> NewMessages => _newMessages;
 
     /// <summary>
     /// Tool calls that have been fully collected for the current iteration.
@@ -73,58 +82,61 @@ public class AgentRuntimeData
     /// <summary>
     /// A unique trace identifier for correlating all log entries
     /// associated with this agent run across the system.
-    /// Automatically generated at the start of each run.
     /// </summary>
     public string? TraceId { get; set; }
 
     /// <summary>
-    /// The state snapshot loaded at the start of the run.
-    /// Contains key-value state data and any pending interrupt info
-    /// from a previous interrupted run. Persisted via <see cref="IStateStorage"/>.
-    /// Guaranteed non-null; initialized with a fresh <see cref="AgentRunSnapshot"/> by default.
+    /// The state snapshot from the current run record.
+    /// Delegates directly to <see cref="RunRecord.StateSnapshot"/>.
     /// </summary>
-    public AgentRunSnapshot StateSnapshot { get; set; } = new AgentRunSnapshot();
+    public AgentRunSnapshot StateSnapshot =>
+        CurrentRun?.StateSnapshot ?? throw new InvalidOperationException(
+            "StateSnapshot is only available when CurrentRun is loaded.");
+
+    /// <summary>
+    /// The current run record loaded from <see cref="IRunStore"/>.
+    /// Its <see cref="RunRecord.Messages"/> list contains ONLY messages
+    /// generated in this run (not parent chain messages).
+    /// </summary>
+    public RunRecord? CurrentRun { get; set; }
 
     // ── Message operations ──
 
     public bool HasToolCallsInThisIteration => _toolCallsInThisIteration.Count > 0;
     
+    /// <summary>
+    /// Sets the cached message list (typically from parent-chain aggregation).
+    /// These messages are NOT added to <see cref="CurrentRun"/> — they are the
+    /// existing conversation history from parent runs.
+    /// The new-message tracking is cleared since these are "known" history.
+    /// </summary>
     public void SetMessages(IEnumerable<IMessage> messages)
     {
         _messages.Clear();
-        _newMessages.Clear();
         _messages.AddRange(messages);
     }
     
     /// <summary>
-    /// Adds a range of messages to both the working list and the new-message tracking list.
+    /// Adds messages to both the working cache AND the current run record.
+    /// These are tracked as "new" for persistence.
     /// </summary>
     public void AddNewMessages(IEnumerable<IMessage> messages)
     {
         foreach (var msg in messages)
         {
             _messages.Add(msg);
-            _newMessages.Add(msg);
+            CurrentRun?.Messages.Add(msg);
         }
     }
 
     /// <summary>
-    /// Adds a message to both the working list and the new-message tracking list.
-    /// Use this instead of directly adding to <see cref="Messages"/> so that
-    /// delta persistence works correctly.
+    /// Adds a single message to both the working cache AND the current run record.
+    /// This is the primary method for adding assistant responses, tool results, etc.
     /// </summary>
     public void AddNewMessage(IMessage message)
     {
         _messages.Add(message);
-        _newMessages.Add(message);
-    }
-
-    /// <summary>
-    /// Clears the new-message tracking list after persistence.
-    /// </summary>
-    public void ClearNewMessages()
-    {
-        _newMessages.Clear();
+        CurrentRun?.Messages.Add(message);
     }
 
     // ── Tool call tracking ──
@@ -194,7 +206,7 @@ public class AgentRuntimeData
 
     /// <summary>
     /// Flushes buffered text content into an <see cref="AssistantTextMessage"/>.
-    /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
+    /// The message is added to the cache, new-message tracking, and current run.
     /// </summary>
     public string? FlushContentMessage()
     {
@@ -214,9 +226,8 @@ public class AgentRuntimeData
     }
 
     /// <summary>
-    /// Flushes buffered reasoning content into a <see cref="_reasoningMessage"/>.
-    /// The message is added to both <see cref="Messages"/> and <see cref="NewMessages"/>.
-    /// Returns the created message, or null if there is nothing to flush.
+    /// Flushes buffered reasoning content into a <see cref="ReasoningMessage"/>.
+    /// The message is added to the cache, new-message tracking, and current run.
     /// </summary>
     public string? FlushReasoningMessage()
     {
@@ -270,7 +281,6 @@ public class AgentRuntimeData
 
     /// <summary>
     /// Adds usage from a completed stream to the running total.
-    /// Creates a new <see cref="LlmUsage"/> instance with accumulated values.
     /// </summary>
     public void TrackUsage(LlmUsage? usage)
     {
@@ -281,5 +291,34 @@ public class AgentRuntimeData
         TotalUsage = TotalUsage == null
             ? usage
             : TotalUsage + usage;
+    }
+
+    public void SetRunFinished()
+    {
+        CurrentRun?.IsFinished = true;
+    }
+
+    public virtual bool Restore(AgentCheckpoint? checkpoint)
+    {
+        if (checkpoint?.Iteration == null)
+            return false;
+        
+        Iteration = checkpoint.Iteration.Value;
+        TotalUsage = checkpoint.TotalUsage;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Builds a checkpoint from the current runtime data.
+    /// Override in derived classes to include additional state in the checkpoint.
+    /// </summary>
+    public virtual AgentCheckpoint BuildCheckpoint()
+    {
+        return new AgentCheckpoint
+        {
+            Iteration = Iteration,
+            TotalUsage = TotalUsage,
+        };
     }
 }

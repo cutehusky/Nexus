@@ -21,7 +21,7 @@ public class DeclareFinishedTool : ToolBase<DeclareFinishedTool.Parameters>
     /// <inheritdoc />
     public override Task<ToolResult> ExecuteAsync(Parameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken)
     {
-        if (runtimeData is AdvancedPlanRuntimeData advanced)
+        if (runtimeData is PlanExecutorAgentRuntimeData advanced)
         {
             advanced.IsTaskGloballyFinished = true;
             advanced.FinalAggregatedResult = parameters.FinalResult;

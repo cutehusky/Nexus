@@ -21,7 +21,7 @@ public class UpdateStepStatusTool : ToolBase<UpdateStepStatusTool.Parameters>
     /// <inheritdoc />
     public override Task<ToolResult> ExecuteAsync(Parameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken)
     {
-        if (runtimeData is not AdvancedPlanRuntimeData advanced)
+        if (runtimeData is not PlanExecutorAgentRuntimeData advanced)
         {
             return Task.FromResult(ToolResult.FromError("Runtime data is not AdvancedPlanRuntimeData."));
         }

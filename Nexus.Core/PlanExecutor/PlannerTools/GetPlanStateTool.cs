@@ -20,7 +20,7 @@ public class GetPlanStateTool : ToolBase<GetPlanStateTool.Parameters>
     /// <inheritdoc />
     public override Task<ToolResult> ExecuteAsync(Parameters parameters, AgentRuntimeData runtimeData, string toolCallId, CancellationToken cancellationToken)
     {
-        if (runtimeData is AdvancedPlanRuntimeData advanced)
+        if (runtimeData is PlanExecutorAgentRuntimeData advanced)
         {
             var planSummary = advanced.FormatPlanForPrompt();
             return Task.FromResult(ToolResult.FromSuccess(planSummary));

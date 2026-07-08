@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Nexus.Core.Agent;
+using Nexus.Core.Agent.Context;
 using Nexus.Core.LLM;
 
 namespace Nexus.Core.PlanExecutor;
@@ -64,7 +65,7 @@ public class PlanStepState
 /// <para>This data is <b>separate</b> from the per-agent message context (the <c>Messages</c> list).
 /// Planner and executor agents see different message contexts but share this global state.</para>
 /// </summary>
-public class AdvancedPlanRuntimeData : AgentRuntimeData
+public class PlanExecutorAgentRuntimeData : AgentRuntimeData
 { 
     // ── Global plan state ──
 
@@ -178,5 +179,58 @@ public class AdvancedPlanRuntimeData : AgentRuntimeData
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// Restores base checkpoint data (iteration, usage) and additionally
+    /// restores plan-specific state (steps, finished flag, final result,
+    /// executor usage) by casting the checkpoint to <see cref="PlanExecutorCheckpoint"/>.
+    ///
+    /// <para>The checkpoint is a <see cref="PlanExecutorCheckpoint"/> because
+    /// <see cref="BuildCheckpoint"/> creates one via the override.</para>
+    /// </summary>
+    /// <inheritdoc />
+    public override bool Restore(AgentCheckpoint? checkpoint)
+    {
+        // Restore plan-specific state by casting to PlanExecutorCheckpoint
+        if (checkpoint is PlanExecutorCheckpoint planCheckpoint)
+        {
+            PlanSteps.Clear();
+            if (planCheckpoint.PlanSteps != null)
+                PlanSteps.AddRange(planCheckpoint.PlanSteps);
+
+            IsTaskGloballyFinished = planCheckpoint.IsTaskGloballyFinished;
+            FinalAggregatedResult = planCheckpoint.FinalAggregatedResult;
+            ExecutorAccumulatedUsage = planCheckpoint.ExecutorAccumulatedUsage;
+        }
+
+        // Restore base checkpoint data (iteration, total usage)
+        return base.Restore(checkpoint);
+    }
+
+    /// <inheritdoc />
+    public override AgentCheckpoint BuildCheckpoint()
+    {
+        return new PlanExecutorCheckpoint
+        {
+            Iteration = Iteration,
+            TotalUsage = TotalUsage,
+            PlanSteps = PlanSteps,
+            IsTaskGloballyFinished = IsTaskGloballyFinished,
+            FinalAggregatedResult = FinalAggregatedResult,
+            ExecutorAccumulatedUsage = ExecutorAccumulatedUsage,
+        };
+    }
+
+    /// <summary>
+    /// DTO for serializing plan execution state to/from JSON.
+    /// Extends <see cref="AgentCheckpoint"/> to inherit iteration and usage tracking.
+    /// </summary>
+    private sealed class PlanExecutorCheckpoint : AgentCheckpoint
+    {
+        public List<PlanStepState>? PlanSteps { get; init; }
+        public bool IsTaskGloballyFinished { get; init; }
+        public string? FinalAggregatedResult { get; init; }
+        public LlmUsage? ExecutorAccumulatedUsage { get; init; }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Nexus.Core.Agent;
@@ -37,7 +38,17 @@ namespace Nexus.Core.PlanExecutor;
 /// Specialized <see cref="ReActAgent{T}"/> instances (search, code, read, etc.)
 /// obtained via <see cref="IAgentRegistry"/>. Each has its own tool collection
 /// and LLM provider. Their message context is ephemeral — only the execution
-/// output is persisted to the global plan state (<see cref="AdvancedPlanRuntimeData"/>).
+/// output is persisted to the global plan state (<see cref="PlanExecutorAgentRuntimeData"/>).
+/// </para>
+///
+/// <para><b>Interrupt & Checkpoint Support:</b></para>
+/// <para>
+/// Both the planner phase and the executor (sub-agent) phase can emit interrupts
+/// (e.g., tool-call confirmation, user input required). When an interrupt is
+/// detected, the full <see cref="PlanExecutorAgentRuntimeData"/> state is serialized
+/// into a checkpoint keyed by run ID via <see cref="Context.IStateStorage"/>.
+/// On resume, the checkpoint is restored, allowing the plan to continue from
+/// where it left off without losing progress.
 /// </para>
 ///
 /// <para><b>Multi-Layer Meltdown Protection:</b></para>
@@ -63,11 +74,10 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             id,
             name,
             config.Logger,
-            config.ConversationStore,
-            config.StateStorage,
             config.PlannerToolCollections,
             config.ModelConfig,
-            config.IncludeSystemPromptEachRequest)
+            config.IncludeSystemPromptEachRequest,
+            config.RunStore)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         if (_config.AgentRegistry == null)
@@ -83,14 +93,14 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var globalState = (AdvancedPlanRuntimeData)runtime;
+        var globalState = (PlanExecutorAgentRuntimeData)runtime;
         globalState.MaxIterations = _config.MaxOuterIterations;
 
         Logger.LogAgentInfo("PlanExecutorAgent", $"Dual-Layer PlanExecutor starting (maxOuterIterations={globalState.Iteration})", globalState);
-        await LoadContextAsync(threadId, input, globalState, cancellationToken);
+        await BuildContextAsync(threadId, input, globalState, cancellationToken);
 
         yield return CreateRunStarted(threadId, input);
-        globalState.AddNewMessages(input.InputMessages);
+        // Note: input.InputMessages are already added by LoadContextAsync for new runs.
         await PersistContextAsync(threadId, globalState, cancellationToken);
 
         // ═══════════════════════════════════════════════════
@@ -137,17 +147,52 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             await foreach (var plannerEvent in plannerAgent.StreamAsync(threadId, plannerInput, out plannerResultTask, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                    // ── Detect interrupt from planner agent ──
+                    if (plannerEvent is RunFinished<ExecutionPlan> plannerRunFinished &&
+                        plannerRunFinished.Outcome?.Type == "interrupt")
+                    {
+                        Logger.LogAgentInfo("PlanExecutorAgent", "Planner agent interrupted. Persisting context and propagating interrupt.", globalState);
+
+                        await PersistContextAsync(threadId, globalState, cancellationToken);
+
+                    yield return plannerEvent; // forward the interrupt RunFinished
+                    yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
+                    yield return CreateRunFinished(
+                        "interrupt",
+                        default,
+                        globalState.TotalUsage,
+                        plannerRunFinished.Outcome.Interrupts!);
+                    yield break;
+                }
+
                 yield return plannerEvent;
             }
 
             // Retrieve the final result from the result task instead of checking events
             var plannerAgentResult = await plannerResultTask;
             var planResult = plannerAgentResult.Result;
-            var plannerError = !plannerAgentResult.Success;
 
-            if (plannerError || planResult == null)
+            // ── Handle planner interrupt / error ──
+            // Check if planner was interrupted (not the same as error)
+            if (plannerAgentResult.Outcome?.Type == "interrupt")
+            {
+                Logger.LogAgentInfo("PlanExecutorAgent", "Planner agent interrupted (via result). Persisting context and propagating interrupt.", globalState);
+                await PersistContextAsync(threadId, globalState, cancellationToken);
+
+                yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
+                yield return CreateRunFinished(
+                    "interrupt",
+                    default,
+                    globalState.TotalUsage,
+                    plannerAgentResult.Outcome.Interrupts!);
+                yield break;
+            }
+
+            if (!plannerAgentResult.Success || planResult == null)
             {
                 Logger.LogAgentError("PlanExecutorAgent", "Planner ReAct agent did not produce a valid result.", globalState);
+                await PersistContextAsync(threadId, globalState, cancellationToken);
                 yield return CreateRunError("Planner did not complete its reasoning cycle.", code: "planner_error");
                 yield break;
             }
@@ -164,6 +209,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
                 }
                 else
                 {
+                    await PersistContextAsync(threadId, globalState, cancellationToken);
                     yield return CreateRunError("Cannot parse final aggregated result.", code: "parse_error", usage: globalState.TotalUsage);
                 }
                 yield break;
@@ -180,29 +226,69 @@ public class PlanExecutorAgent<T> : AgentBase<T>
 
             Logger.LogAgentInfo("PlanExecutorAgent", $"Executing {pendingSteps.Count} pending step(s)...", globalState);
 
+            // Persist before executing sub-agents, so the full plan state is saved
+            // in case an interrupt occurs.
+            await PersistContextAsync(threadId, globalState, cancellationToken);
+
             foreach (var step in pendingSteps)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 step.Status = StepStatus.InProgress;
+
+                bool stepInterrupted = false;
                 await foreach (var execEvent in _config.AgentRegistry.ExecuteStepAsync(step, globalState, threadId, cancellationToken))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    // ── Detect interrupt from sub-agent execution ──
+                    if (execEvent is RunFinished<string> subAgentRunFinished &&
+                        subAgentRunFinished.Outcome?.Type == "interrupt")
+                    {
+                        Logger.LogAgentInfo("PlanExecutorAgent",
+                            $"Sub-agent interrupted during step '{step.Id}' ({step.Description}). " +
+                            "Saving checkpoint and propagating interrupt.", globalState);
+
+                        stepInterrupted = true;
+
+                        // Persist current plan state before propagating
+                        await PersistContextAsync(threadId, globalState, cancellationToken);
+
+                        // Forward the sub-agent's interrupt RunFinished
+                        yield return execEvent;
+                        yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
+                        yield return CreateRunFinished(
+                            "interrupt",
+                            default,
+                            globalState.TotalUsage,
+                            subAgentRunFinished.Outcome.Interrupts!);
+                        yield break;
+                    }
+
                     yield return execEvent;
                 }
+
+                // If we broke out due to interrupt, stop processing remaining steps
+                if (stepInterrupted || step.Status == StepStatus.InProgress)
+                    break;
+
                 await PersistContextAsync(threadId, globalState, cancellationToken);
+            }
+
+            // Check if we exited the loop early due to an interrupt
+            if (pendingSteps.Any(s => s.Status == StepStatus.InProgress))
+            {
+                // Interrupt already handled above with yield break
+                // This guard prevents double-emission of StepFinished below
+                continue;
             }
 
             yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
             await PersistContextAsync(threadId, globalState, cancellationToken);
         }
 
-        
-        if (TryGetOutput(globalState.FinalAggregatedResult, out var finalResult))
-        {
-            yield return CreateRunFinished("success", finalResult, globalState.TotalUsage);
-        }
-        
         // ── Max outer iterations reached ──
         Logger.LogAgentError("PlanExecutorAgent", $"Max outer iterations ({_config.MaxOuterIterations}) reached. Producing fallback.", globalState);
+        await PersistContextAsync(threadId, globalState, cancellationToken);
         var fallbackOutput = globalState.FormatPlanForPrompt();
         if (TryGetOutput(fallbackOutput, out var fallbackResult))
         {
@@ -243,8 +329,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             ModelConfig = plannerModelConfig,
             SystemPrompt = plannerSystemPrompt,
             Logger = Logger,
-            ConversationStore = ConversationStore,
-            StateStorage = StateStorage,
+            RunStore = RunStore,
             MaxIterations = _config.MaxOuterIterations,
             IncludeSystemPromptEachRequest = _config.IncludeSystemPromptEachRequest,
         };

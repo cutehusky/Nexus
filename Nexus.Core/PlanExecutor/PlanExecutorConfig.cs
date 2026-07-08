@@ -3,7 +3,6 @@ using Nexus.Core.Agent;
 using Nexus.Core.Agent.Context;
 using Nexus.Core.LLM;
 using Nexus.Core.Logger;
-using Nexus.Core.ReAct;
 using Nexus.Core.Tools;
 
 namespace Nexus.Core.PlanExecutor;
@@ -91,14 +90,11 @@ public record PlanExecutorConfig : AgentConfig
     // ── Shared infrastructure ──
 
     /// <summary>
-    /// Optional conversation store for persisting and retrieving message history.
+    /// Optional unified run store for per-run message, state, and checkpoint persistence.
+    /// Supports run branching via parent-run chain and crash-recovery checkpoints.
+    /// When not set, <see cref="AgentBase{T}"/> creates a default <see cref="InMemoryRunStore"/>.
     /// </summary>
-    public IConversation? ConversationStore { get; init; }
-
-    /// <summary>
-    /// Optional state storage for persisting and retrieving agent state snapshots.
-    /// </summary>
-    public IStateStorage? StateStorage { get; init; }
+    public IRunStore? RunStore { get; init; }
 
     /// <summary>
     /// Optional diagnostic logger.

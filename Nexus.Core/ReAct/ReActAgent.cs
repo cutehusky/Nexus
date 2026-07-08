@@ -53,11 +53,10 @@ public partial class ReActAgent<T> : AgentBase<T>
             id,
             name,
             config.Logger,
-            config.ConversationStore,
-            config.StateStorage,
             config.ToolCollections,
             config.ModelConfig,
-            config.IncludeSystemPromptEachRequest)
+            config.IncludeSystemPromptEachRequest,
+            config.RunStore)
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
         if (_config.LlmProvider == null)
@@ -72,8 +71,8 @@ public partial class ReActAgent<T> : AgentBase<T>
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         Logger.LogAgentInfo("ReActAgent", $"StreamAsync starting", runtime);
-        await LoadContextAsync(threadId, input, runtime, cancellationToken);
-        
+        await BuildContextAsync(threadId, input, runtime, cancellationToken);
+
         // Emit RunStarted at the beginning
         yield return CreateRunStarted(threadId, input);
         
@@ -94,7 +93,6 @@ public partial class ReActAgent<T> : AgentBase<T>
         }
         if (hasResumeError)
             yield break;
-        runtime.AddNewMessages(input.InputMessages);
         
         // Persist after loading context and applying resolved interrupts, before the first LLM call
         await PersistContextAsync(threadId, runtime, cancellationToken);
@@ -128,6 +126,9 @@ public partial class ReActAgent<T> : AgentBase<T>
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))
                 {
+                    runtime.SetRunFinished();
+                    await PersistContextAsync(threadId, runtime, cancellationToken);
+                    
                     yield return CreateRunFinished("success", result, runtime.TotalUsage);
                 }
                 else
@@ -147,11 +148,15 @@ public partial class ReActAgent<T> : AgentBase<T>
                 Logger.LogAgentInfo("ReActAgent", "Run interrupted after tool execution", runtime);
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
 
+                runtime.SetRunFinished();
+                await PersistContextAsync(threadId, runtime, cancellationToken);
+                
                 yield return CreateRunFinished(
                     "interrupt",
                     default,
                     runtime.TotalUsage,
-                    runtime.StateSnapshot.PendingInterrupts);
+                    runtime.StateSnapshot.PendingInterrupts
+                );
                 yield break;
             }
 
