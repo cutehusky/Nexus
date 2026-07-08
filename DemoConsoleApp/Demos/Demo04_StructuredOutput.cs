@@ -65,33 +65,29 @@ Do not include markdown formatting or any text outside the JSON array."
         Console.Write("Structured-output agent streaming...");
         Console.WriteLine();
 
-        // Stream and capture the structured result
-        BookRecommendation[]? structuredResult = null;
-        await foreach (var evt in structAgent.StreamAsync("demo-thread-struct", structRunInput))
+        // Stream and capture the structured result via the out parameter
+        Task<AgentResult<BookRecommendation[]>> resultTask;
+        await foreach (var evt in structAgent.StreamAsync("demo-thread-struct", structRunInput, out resultTask))
         {
-            if (evt is RunFinished<BookRecommendation[]> finished)
-            {
-                structuredResult = finished.Result;
-            }
-
-            // Print all events except raw RunFinished<T> (handled above)
             Utils.ConsolePrintEvent<BookRecommendation[]>(evt);
         }
 
+        var structResult = await resultTask;
+        BookRecommendation[]? structuredResult = structResult.Success ? structResult.Result : null;
         Console.WriteLine();
 
-        if (structuredResult is { Length: > 0 } books)
+        if (structuredResult is { Length: > 0 })
         {
             Console.ForegroundColor = ConsoleColor.Green;
-            Console.WriteLine($"\n[Structured Result] Deserialized {books.Length} book(s) from JSON:");
+            Console.WriteLine($"\n[Structured Result] Deserialized {structuredResult.Length} book(s) from JSON:");
             Console.ResetColor();
-            foreach (var book in books)
+            foreach (var book in structuredResult)
             {
                 Console.WriteLine($"  - \"{book.Title}\" by {book.Author} ({book.Genre}, {book.Year})");
                 Console.WriteLine($"    Why: {book.Reason}");
             }
 
-            var rawJson = JsonSerializer.Serialize(books, new JsonSerializerOptions { WriteIndented = true });
+            var rawJson = JsonSerializer.Serialize(structuredResult, new JsonSerializerOptions { WriteIndented = true });
             Console.ForegroundColor = ConsoleColor.DarkGray;
             Console.WriteLine($"\n  Raw deserialized JSON:");
             Console.WriteLine($"  {rawJson.Replace("\n", "\n  ")}");

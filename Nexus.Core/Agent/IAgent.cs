@@ -41,6 +41,7 @@ public interface IAgent<TOutput>
     IAsyncEnumerable<IEvent> StreamAsync(
         string threadId,
         AgentRunInput input,
+        out Task<AgentResult<TOutput>> resultTask,
         CancellationToken cancellationToken = default
     );
 }

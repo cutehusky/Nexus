@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
@@ -131,26 +132,18 @@ public class PlanExecutorAgent<T> : AgentBase<T>
 
             // Stream the planner's ReAct loop
             Logger.LogAgentInfo("PlanExecutorAgent", "Invoking planner ReAct agent...", globalState);
-            ExecutionPlan? planResult = null;
-            var plannerError = false;
-
-            await foreach (var plannerEvent in plannerAgent.StreamAsync(threadId, plannerInput, cancellationToken))
+            
+            Task<AgentResult<ExecutionPlan>> plannerResultTask;
+            await foreach (var plannerEvent in plannerAgent.StreamAsync(threadId, plannerInput, out plannerResultTask, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                // Pass planner events through (reasoning, text, tool calls)
                 yield return plannerEvent;
-
-                switch (plannerEvent)
-                {
-                    case RunFinished<ExecutionPlan> finished:
-                        planResult = finished.Result;
-                        break;
-                    case RunError:
-                        plannerError = true;
-                        break;
-                }
             }
+
+            // Retrieve the final result from the result task instead of checking events
+            var plannerAgentResult = await plannerResultTask;
+            var planResult = plannerAgentResult.Result;
+            var plannerError = !plannerAgentResult.Success;
 
             if (plannerError || planResult == null)
             {

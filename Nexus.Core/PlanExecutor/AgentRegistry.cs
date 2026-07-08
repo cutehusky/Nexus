@@ -126,7 +126,7 @@ public class AgentRegistry : IAgentRegistry
         {
             // Only one agent — skip routing
             agentRegistration = agentList[0];
-            _logger.LogInfo("AgentRegistry", $"Only one agent registered, auto-selecting '{agentList[0].Name}' for step: {step.Description}");
+            _logger.LogInfo("AgentRegistry", $"Only one agent registered, auto-selecting '{agentList[0].Name}' ('{agentList[0].Id}') for step: {step.Description}");
         }
         else
         {
@@ -137,7 +137,7 @@ public class AgentRegistry : IAgentRegistry
                 if (_fallbackAgent != null)
                 {
                     agentRegistration = _fallbackAgent;
-                    _logger.LogWarning("AgentRegistry", $"Router failed to select a valid agent for step '{step.Id}' ({step.Description}). Using fallback agent '{_fallbackAgent.Name}'.");
+                    _logger.LogWarning("AgentRegistry", $"Router failed to select a valid agent for step '{step.Id}' ({step.Description}). Using fallback agent '{_fallbackAgent.Name}' ({_fallbackAgent.Id}).");
                 }
                 else
                 {
@@ -150,12 +150,10 @@ public class AgentRegistry : IAgentRegistry
             else
             {
                 agentRegistration = selectedAgent;
-                _logger.LogInfo("AgentRegistry", $"Router selected agent '{selectedAgent.Name}' for step '{step.Id}' ({step.Description}).");
+                _logger.LogInfo("AgentRegistry", $"Router selected agent '{selectedAgent.Name}' ('{selectedAgent.Id}') for step '{step.Id}' ({step.Description}).");
             }
         }
-
-        _logger.LogInfo("AgentRegistry", $"Executing step with agent '{agentRegistration.Name}': {step.Description}");
-
+        
         // ── Step 2: Execute the selected agent ──
         var executorAgent = new ReActAgent<string>(agentRegistration.Name, agentRegistration.Name, agentRegistration.Config);
 
@@ -192,58 +190,47 @@ public class AgentRegistry : IAgentRegistry
             ]
         };
 
-        string? stepResult = null;
-        string? stepError = null;
-        var stepSucceeded = true;
-
-        await foreach (var evt in executorAgent.StreamAsync(threadId, stepInput, cancellationToken))
+        Task<AgentResult<string>> executorResultTask;
+        await foreach (var evt in executorAgent.StreamAsync(threadId, stepInput, out executorResultTask, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            switch (evt)
-            {
-                case RunFinished<string> finished:
-                    stepResult = finished.Result;
-                    // Check outcome — only "success" means the run completed normally
-                    if (finished.Outcome != null && finished.Outcome.Type != "success")
-                    {
-                        stepSucceeded = false;
-                        stepError = $"Agent run outcome is '{finished.Outcome.Type}' (not success)";
-                        _logger.LogWarning("AgentRegistry", stepError);
-                    }
-                    break;
-
-                case RunError error:
-                    stepSucceeded = false;
-                    stepError = error.Message;
-                    _logger.LogError("AgentRegistry", $"Executor agent error: {error.Message}");
-                    break;
-            }
-
             yield return evt;
         }
 
+        // Retrieve the final result from the result task instead of checking events
+        var executorResult = await executorResultTask;
+        var stepResult = executorResult.Result;
+        var stepSucceeded = executorResult.Success;
+        string? stepError = null;
+        if (!stepSucceeded)
+        {
+            stepError = executorResult.ErrorMessage
+                        ?? (executorResult.Outcome?.Type != null && executorResult.Outcome.Type != "success"
+                            ? $"Agent run outcome is '{executorResult.Outcome.Type}' (not success)"
+                            : "Step execution failed with unknown error");
+        }
+
         // ── Step 4: Update step state ──
-        if (stepSucceeded && stepResult != null)
+        switch (stepSucceeded)
         {
-            step.ExecutionOutput = stepResult;
-            step.Status = StepStatus.Completed;
-        }
-        else if (stepSucceeded)
-        {
-            // Succeeded but produced no output
-            step.ExecutionOutput = "(no result)";
-            step.Status = StepStatus.Completed;
-        }
-        else
-        {
-            step.ErrorMessage = stepError ?? "Step execution failed with unknown error";
-            if (stepResult != null)
-            {
+            case true when stepResult != null:
                 step.ExecutionOutput = stepResult;
+                step.Status = StepStatus.Completed;
+                break;
+            case true:
+                step.ExecutionOutput = "(no result)";
+                step.Status = StepStatus.Completed;
+                break;
+            default:
+            {
+                step.ErrorMessage = stepError ?? "Step execution failed with unknown error";
+                step.Status = StepStatus.Failed;
+                if (stepResult != null)
+                {
+                    step.ExecutionOutput = stepResult;
+                }
+                break;
             }
-            step.Status = StepStatus.Failed;
-            _logger.LogError("AgentRegistry", $"Step '{step.Id}' ({step.Description}) failed: {step.ErrorMessage}");
         }
     }
 
@@ -297,16 +284,14 @@ public class AgentRegistry : IAgentRegistry
             ]
         };
 
-        AgentSelection? selection = null;
-        await foreach (var evt in routerAgent.StreamAsync(threadId, routerInput, cancellationToken))
+        Task<AgentResult<AgentSelection>> routerResultTask;
+
+        await foreach (var _ in routerAgent.StreamAsync(threadId, routerInput, out routerResultTask, cancellationToken))
         {
-            if (evt is RunFinished<AgentSelection> finished)
-            {
-                selection = finished.Result;
-            }
         }
-        
-        return selection?.AgentId;
+
+        var routerResult = await routerResultTask;
+        return routerResult.Success ? routerResult.Result?.AgentId : null;
     }
 
     /// <summary>

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
+using Nexus.Core.Logger;
 using Nexus.Core.ReAct;
 
 namespace Nexus.Core.PlanExecutor;
@@ -21,6 +22,7 @@ public class SingleAgentRegistry : IAgentRegistry
 {
     private readonly ReActConfig _config;
     private readonly string _agentName;
+    private ILogger? _logger;
 
     /// <summary>
     /// Creates a new <see cref="SingleAgentRegistry"/>.
@@ -30,6 +32,7 @@ public class SingleAgentRegistry : IAgentRegistry
     public SingleAgentRegistry(ReActConfig config, string agentName = "Executor")
     {
         _config = config ?? throw new ArgumentNullException(nameof(config));
+        _logger = _config.Logger ?? NullLogger.Instance;
         _agentName = agentName;
     }
 
@@ -78,49 +81,46 @@ public class SingleAgentRegistry : IAgentRegistry
             ]
         };
 
-        string? stepResult = null;
-        string? stepError = null;
-        var stepSucceeded = true;
+        Task<AgentResult<string>> resultTask;
 
-        await foreach (var evt in agent.StreamAsync(threadId, input, cancellationToken))
+        await foreach (var evt in agent.StreamAsync(threadId, input, out resultTask, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-
-            switch (evt)
-            {
-                case RunFinished<string> finished:
-                    stepResult = finished.Result;
-                    if (finished.Outcome != null && finished.Outcome.Type != "success")
-                    {
-                        stepSucceeded = false;
-                        stepError = $"Agent run outcome is '{finished.Outcome.Type}' (not success)";
-                    }
-                    break;
-
-                case RunError error:
-                    stepSucceeded = false;
-                    stepError = error.Message;
-                    break;
-            }
-
             yield return evt;
         }
 
-        // Update step state
-        if (stepSucceeded && stepResult != null)
+        // Retrieve the final result from the result task instead of checking events
+        var agentResult = await resultTask;
+        var stepResult = agentResult.Result;
+        var stepSucceeded = agentResult.Success;
+        string? stepError = null;
+        if (!stepSucceeded)
         {
-            step.ExecutionOutput = stepResult;
-            step.Status = StepStatus.Completed;
+            stepError = agentResult.ErrorMessage
+                        ?? (agentResult.Outcome?.Type != null && agentResult.Outcome.Type != "success"
+                            ? $"Agent run outcome is '{agentResult.Outcome.Type}' (not success)"
+                            : "Step execution failed with unknown error");
         }
-        else if (stepSucceeded)
+
+        switch (stepSucceeded)
         {
-            step.ExecutionOutput = "(no result)";
-            step.Status = StepStatus.Completed;
-        }
-        else
-        {
-            step.ErrorMessage = stepError ?? "Step execution failed with unknown error";
-            step.Status = StepStatus.Failed;
+            // Update step state
+            case true when stepResult != null:
+                step.ExecutionOutput = stepResult;
+                step.Status = StepStatus.Completed;
+                break;
+            case true:
+                step.ExecutionOutput = "(no result)";
+                step.Status = StepStatus.Completed;
+                break;
+            default:
+                step.ErrorMessage = stepError ?? "Step execution failed with unknown error";
+                step.Status = StepStatus.Failed;
+                if (stepResult != null)
+                {
+                    step.ExecutionOutput = stepResult;
+                }
+                break;
         }
     }
 }

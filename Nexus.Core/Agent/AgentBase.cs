@@ -103,43 +103,14 @@ public abstract class AgentBase<T> : IAgent<T>
 
         try
         {
-            var output = default(T);
-            string? errorMessage = null;
-            var success = false;
-            RunOutcome? outcome = null;
-
-            await foreach (var evt in StreamAsync(threadId, input, cancellationToken))
+            Task<AgentResult<T>> resultTask;
+            // Drive the stream to completion and get the result via the out parameter
+            await foreach (var _ in StreamAsync(threadId, input, out resultTask, cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                switch (evt)
-                {
-                    case RunFinished<T> finished:
-                    {
-                        outcome = finished.Outcome;
-                        success = outcome is null || outcome.Type == "success";
-                        output = finished.Result;
-                        break;
-                    }
-                    case RunError error:
-                        success = false;
-                        errorMessage = error.Message;
-                        break;
-                }
             }
 
-            if (!success && errorMessage == null && outcome?.Type != "interrupt")
-            {
-                errorMessage = "Agent execution completed without a final result.";
-            }
-            
-            return new AgentResult<T>
-            {
-                Result = output,
-                Success = success,
-                ErrorMessage = errorMessage,
-                Outcome = outcome
-            };
+            return await resultTask;
         }
         catch (OperationCanceledException)
         {
@@ -162,10 +133,22 @@ public abstract class AgentBase<T> : IAgent<T>
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<IEvent> StreamAsync(
+    public IAsyncEnumerable<IEvent> StreamAsync(
         string threadId,
         AgentRunInput input,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        out Task<AgentResult<T>> resultTask,
+        CancellationToken cancellationToken = default)
+    {
+        var tcs = new TaskCompletionSource<AgentResult<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        resultTask = tcs.Task;
+        return StreamAsyncInternal(threadId, input, tcs, cancellationToken);
+    }
+
+    private async IAsyncEnumerable<IEvent> StreamAsyncInternal(
+        string threadId,
+        AgentRunInput input,
+        TaskCompletionSource<AgentResult<T>> tcs,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // Generate a unique trace ID for correlating all log entries in this run
         var traceId = Guid.NewGuid().ToString("N")[..12];
@@ -183,14 +166,59 @@ public abstract class AgentBase<T> : IAgent<T>
             runtime,
             cancellationToken);
 
-        await foreach (var evt in loggedStream)
+        var completedNormally = false;
+        try
         {
-            if (evt is RunFinished<T> or RunError && Config.EmitSnapshots)
+            await foreach (var evt in loggedStream)
             {
-                foreach (var e in YieldSnapshotEvents(runtime))
-                    yield return e;
+                cancellationToken.ThrowIfCancellationRequested();
+
+                switch (evt)
+                {
+                    case RunFinished<T> finished:
+                        var outcome = finished.Outcome;
+                        var success = outcome is null || outcome.Type == "success";
+                        tcs.TrySetResult(new AgentResult<T>
+                        {
+                            Result = finished.Result,
+                            Success = success,
+                            Outcome = outcome
+                        });
+                        break;
+                    case RunError error:
+                        tcs.TrySetResult(new AgentResult<T>
+                        {
+                            Success = false,
+                            ErrorMessage = error.Message
+                        });
+                        break;
+                }
+
+                if (evt is RunFinished<T> or RunError && Config.EmitSnapshots)
+                {
+                    foreach (var e in YieldSnapshotEvents(runtime))
+                        yield return e;
+                }
+                yield return evt;
             }
-            yield return evt;
+
+            completedNormally = true;
+        }
+        finally
+        {
+            // Ensure the TCS is always completed.
+            // If already set (via RunFinished or RunError), TrySetResult is a no-op.
+            if (!tcs.Task.IsCompleted)
+            {
+                var message = completedNormally
+                    ? "Agent execution completed without a final result."
+                    : "Agent execution failed unexpectedly.";
+                tcs.TrySetResult(new AgentResult<T>
+                {
+                    Success = false,
+                    ErrorMessage = message
+                });
+            }
         }
     }
 
