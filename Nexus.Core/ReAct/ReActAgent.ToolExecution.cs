@@ -26,11 +26,15 @@ public partial class ReActAgent<T>
         // After each execution, the tool call is popped from the list.
         while (reactRuntime.HasToolCallsInThisIteration)
         {
-            var (toolCallId, funcName, funcArgs, assistantMessageId) = reactRuntime.ToolCallsInThisIteration[0];
+            var pendingCall = reactRuntime.ToolCallsInThisIteration[0];
+            var toolCallId = pendingCall.Id;
+            var funcName = pendingCall.Name;
+            var funcArgs = pendingCall.Arguments;
+            var assistantMessageId = pendingCall.MessageId;
             
             // Infer IsInterruptResolved from MessageId emptiness:
             // empty MessageId → tool call was registered from an interrupt resolution.
-            var isInterruptResolved = string.IsNullOrEmpty(assistantMessageId);
+            var isInterruptResolved = pendingCall.IsInterruptResolved;
             
             // ── Resolve tool across all collections ──
             var tool = ResolveTool(funcName);

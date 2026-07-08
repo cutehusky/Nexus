@@ -201,11 +201,12 @@ public partial class ReActAgent<T>
     /// </summary>
     private static (ResolvedToolCall[] Calls, List<ValidationError> Errors) TryBuildResolvedCalls(
         AgentRunInput input,
-        AgentRuntimeData runtime)
+        AgentRuntimeData runtime,
+        ILogger logger)
     {
         var pendingInterrupts = runtime.StateSnapshot.PendingInterrupts;
         var pendingByInterruptId = pendingInterrupts.ToDictionary(p => p.Id);
-        var assistantMessagesById = BuildAssistantMessageMap(runtime.Messages);
+        var assistantMessagesById = BuildAssistantMessageMap(runtime.Messages, logger);
         var errors = new List<ValidationError>();
         var results = new List<ResolvedToolCall>();
 
@@ -251,17 +252,30 @@ public partial class ReActAgent<T>
     }
 
     private static Dictionary<string, AssistantMessage> BuildAssistantMessageMap(
-        IReadOnlyList<IMessage> messages)
+        IReadOnlyList<IMessage> messages,
+        ILogger logger)
     {
         var map = new Dictionary<string, AssistantMessage>(messages.Count);
+        var duplicateDetected = false;
         foreach (var msg in messages)
         {
             if (msg is AssistantMessage am)
             {
+                if (map.ContainsKey(am.Id))
+                    duplicateDetected = true;
                 // Last occurrence wins (messages are append-only, later = more recent)
                 map[am.Id] = am;
             }
         }
+
+        if (duplicateDetected)
+        {
+            logger.LogWarning("ReActAgent",
+                "Duplicate AssistantMessage IDs detected in conversation history. " +
+                "This may indicate a message corruption or incorrect persistence behavior. " +
+                "The last occurrence of each duplicate ID will be used for interrupt resolution.");
+        }
+
         return map;
     }
 
@@ -408,7 +422,7 @@ public partial class ReActAgent<T>
                     yield break;
                 }
                 
-                var (resolvedCalls, buildErrors) = TryBuildResolvedCalls(input, runtime);
+                var (resolvedCalls, buildErrors) = TryBuildResolvedCalls(input, runtime, Logger);
                 if (buildErrors.Count > 0)
                 {
                     yield return CreateResumeErrorFromValidationErrors(buildErrors);

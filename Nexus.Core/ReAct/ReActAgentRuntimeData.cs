@@ -15,7 +15,7 @@ namespace Nexus.Core.ReAct;
 ///
 /// <para>Tool calls are tracked via <see cref="ToolCallsInThisIteration"/>.
 /// Whether a tool call was registered from an interrupt resolution is inferred
-/// from <c>MessageId</c>: if <c>MessageId</c> is empty (<c>null</c> or <c>string.Empty</c>),
+/// from <see cref="PendingToolCall.MessageId"/>: if empty (<c>null</c> or <c>string.Empty</c>),
 /// the tool call came from an interrupt resolution (uses <c>ExecuteAsyncAfterResolve</c>);
 /// otherwise it came from the LLM stream (uses <c>ExecuteAsync</c>).</para>
 ///
@@ -27,7 +27,7 @@ public class ReActAgentRuntimeData : AgentRuntimeData
 {
     // ── Private fields ──
 
-    private readonly List<(string Id, string Name, string Arguments, string MessageId)> _toolCallsInThisIteration = new();
+    private readonly List<PendingToolCall> _toolCallsInThisIteration = new();
     private readonly MessageBuilder _textMessage = new();
     private readonly MessageBuilder _reasoningMessage = new();
 
@@ -35,12 +35,12 @@ public class ReActAgentRuntimeData : AgentRuntimeData
 
     /// <summary>
     /// Tool calls pending execution for the current iteration.
-    /// <c>IsInterruptResolved</c> is inferred from <c>MessageId</c>:
-    /// if <c>MessageId</c> is empty (<c>null</c> or <c>string.Empty</c>),
-    /// the tool call was registered from an interrupt resolution.
+    /// <see cref="PendingToolCall.IsInterruptResolved"/> is inferred from
+    /// <see cref="PendingToolCall.MessageId"/>: if empty, the tool call was
+    /// registered from an interrupt resolution.
     /// After each tool is executed, it is removed via <see cref="RemoveFirstToolCall"/>.
     /// </summary>
-    public IReadOnlyList<(string Id, string Name, string Arguments, string MessageId)> ToolCallsInThisIteration
+    public IReadOnlyList<PendingToolCall> ToolCallsInThisIteration
         => _toolCallsInThisIteration;
 
     /// <summary>
@@ -59,8 +59,14 @@ public class ReActAgentRuntimeData : AgentRuntimeData
     public void RegisterToolCall(string toolCallId, string functionName, string arguments)
     {
         var messageId = Guid.NewGuid().ToString("N");
-        _toolCallsInThisIteration.Add((toolCallId, functionName, arguments, messageId));
-        
+        _toolCallsInThisIteration.Add(new PendingToolCall
+        {
+            Id = toolCallId,
+            Name = functionName,
+            Arguments = arguments,
+            MessageId = messageId,
+        });
+
         var message = new AssistantMessage
         {
             Id = messageId,
@@ -89,7 +95,13 @@ public class ReActAgentRuntimeData : AgentRuntimeData
         // Use an empty messageId since no AssistantMessage is created.
         // The original AssistantMessage from the LLM response is already in messages.
         // Empty MessageId signals that this is an interrupt-resolved tool call.
-        _toolCallsInThisIteration.Add((toolCallId, functionName, arguments, ""));
+        _toolCallsInThisIteration.Add(new PendingToolCall
+        {
+            Id = toolCallId,
+            Name = functionName,
+            Arguments = arguments,
+            MessageId = "", // signals interrupt-resolved
+        });
     }
 
     /// <summary>
@@ -103,7 +115,7 @@ public class ReActAgentRuntimeData : AgentRuntimeData
     /// <summary>
     /// Replaces the current tool call list with the provided items.
     /// </summary>
-    private void SetToolCalls(IEnumerable<(string Id, string Name, string Arguments, string MessageId)> toolCalls)
+    private void SetToolCalls(IEnumerable<PendingToolCall> toolCalls)
     {
         _toolCallsInThisIteration.Clear();
         _toolCallsInThisIteration.AddRange(toolCalls);
@@ -112,7 +124,7 @@ public class ReActAgentRuntimeData : AgentRuntimeData
     /// <summary>
     /// Appends tool calls to the existing list.
     /// </summary>
-    public void AppendToolCalls(IEnumerable<(string Id, string Name, string Arguments, string MessageId)> toolCalls)
+    public void AppendToolCalls(IEnumerable<PendingToolCall> toolCalls)
     {
         _toolCallsInThisIteration.AddRange(toolCalls);
     }
@@ -129,7 +141,7 @@ public class ReActAgentRuntimeData : AgentRuntimeData
         messageId = _textMessage.MessageId!;
         return false;
     }
-    
+
     public bool AcquireNewReasoningMessageBuilder(out string messageId)
     {
         if (!_reasoningMessage.Ready)
@@ -140,14 +152,14 @@ public class ReActAgentRuntimeData : AgentRuntimeData
         messageId = _reasoningMessage.MessageId!;
         return false;
     }
-    
+
     public void AppendTextDelta(string delta)
     {
         if (!_textMessage.Ready)
             throw new InvalidOperationException("Cannot append text delta before starting a new message. Call AcquireNewTextMessageBuilder() first.");
         _textMessage.Append(delta);
     }
-    
+
     public void AppendReasoningDelta(string delta)
     {
         if (!_reasoningMessage.Ready)
@@ -223,6 +235,6 @@ public class ReActAgentRuntimeData : AgentRuntimeData
 
     private sealed class ReActCheckpoint : AgentCheckpoint
     {
-        public List<(string Id, string Name, string Arguments, string MessageId)>? PendingToolCalls { get; init; }
+        public List<PendingToolCall>? PendingToolCalls { get; init; }
     }
 }

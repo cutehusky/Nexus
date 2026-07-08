@@ -38,33 +38,38 @@ public sealed class InMemoryRunStore : IRunStore
     /// <inheritdoc />
     public Task<IReadOnlyList<IMessage>> GetAggregatedMessagesAsync(string threadId, string runId)
     {
-        var messages = new List<IMessage>();
-        var chain = new List<RunRecord>();
-
-        // Walk up the parent chain to collect all runs in order
-        string? currentId = runId;
-        while (currentId != null)
+        // Snapshot the parent chain atomically to ensure consistency
+        // when concurrent writes are modifying runs.
+        lock (_runs)
         {
-            var key = $"{threadId}:{currentId}";
-            if (_runs.TryGetValue(key, out var run))
+            var messages = new List<IMessage>();
+            var chain = new List<RunRecord>();
+
+            // Walk up the parent chain to collect all runs in order
+            string? currentId = runId;
+            while (currentId != null)
             {
-                chain.Add(run);
-                currentId = run.ParentRunId;
+                var key = $"{threadId}:{currentId}";
+                if (_runs.TryGetValue(key, out var run))
+                {
+                    chain.Add(run);
+                    currentId = run.ParentRunId;
+                }
+                else
+                {
+                    break;
+                }
             }
-            else
+
+            // Reverse to get chronological order (parent first → child last)
+            chain.Reverse();
+
+            foreach (var run in chain)
             {
-                break;
+                messages.AddRange(run.Messages);
             }
+
+            return Task.FromResult<IReadOnlyList<IMessage>>(messages.AsReadOnly());
         }
-
-        // Reverse to get chronological order (parent first → child last)
-        chain.Reverse();
-
-        foreach (var run in chain)
-        {
-            messages.AddRange(run.Messages);
-        }
-
-        return Task.FromResult<IReadOnlyList<IMessage>>(messages.AsReadOnly());
     }
 }

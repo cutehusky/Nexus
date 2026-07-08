@@ -9,7 +9,8 @@ namespace DemoConsoleApp;
 /// <summary>
 /// File-based implementation of <see cref="IRunStore"/>.
 /// Stores <see cref="RunRecord"/> instances as individual JSON files in a configurable directory.
-/// Each run gets its own file: <c>{dataDir}/{runId}.json</c>.
+/// Each thread gets its own folder, and each run within that thread is a JSON file:
+/// <c>{dataDir}/{threadId}/{runId}.json</c>.
 /// Runs survive process restarts — useful for continuing conversations across sessions.
 ///
 /// <para>Supports run branching via <see cref="RunRecord.ParentRunId"/> and
@@ -56,7 +57,7 @@ public sealed class FileRunStore : IRunStore
 
             var json = File.ReadAllText(path);
             var run = DeserializeRunRecord(json);
-            return Task.FromResult(run);
+            return Task.FromResult<RunRecord?>(run);
         }
     }
 
@@ -91,12 +92,9 @@ public sealed class FileRunStore : IRunStore
                 {
                     var json = File.ReadAllText(path);
                     var run = DeserializeRunRecord(json);
-                    if (run != null)
-                    {
-                        chain.Add(run);
-                        currentId = run.ParentRunId;
-                        continue;
-                    }
+                    chain.Add(run);
+                    currentId = run.ParentRunId;
+                    continue;
                 }
                 break;
             }
@@ -137,7 +135,7 @@ public sealed class FileRunStore : IRunStore
 """;
     }
 
-    private static RunRecord? DeserializeRunRecord(string json)
+    private static RunRecord DeserializeRunRecord(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -200,7 +198,46 @@ public sealed class FileRunStore : IRunStore
             "AssistantTextMessage" => DeserializeAssistantTextMessage(obj),
             "AssistantMessage" => DeserializeAssistantMessage(obj),
             "ToolTextMessage" => DeserializeToolTextMessage(obj),
+            "SubAgentTextMessage" => DeserializeSubAgentTextMessage(obj),
+            "ReasoningMessage" => DeserializeReasoningMessage(obj),
+            "SystemMessage" => DeserializeSystemMessage(obj),
             _ => null
+        };
+    }
+
+    private static SubAgentTextMessage DeserializeSubAgentTextMessage(JsonElement obj)
+    {
+        return new SubAgentTextMessage
+        {
+            ToolCallId = GetString(obj, "toolCallId") ?? GetString(obj, "ToolCallId") ?? "",
+            IsSuccess = !(obj.TryGetProperty("isSuccess", out var success) && success.ValueKind == JsonValueKind.False) &&
+                        !(obj.TryGetProperty("IsSuccess", out var success2) && success2.ValueKind == JsonValueKind.False),
+            Content = GetString(obj, "content") ?? "",
+            Error = GetString(obj, "error") ?? GetString(obj, "Error"),
+            SubAgentId = GetString(obj, "subAgentId") ?? GetString(obj, "SubAgentId") ?? "",
+            SubThreadId = GetString(obj, "subThreadId") ?? GetString(obj, "SubThreadId") ?? "",
+            Id = GetString(obj, "id") ?? Guid.NewGuid().ToString("N"),
+            Timestamp = TryGetDateTime(obj, "timestamp") ?? DateTime.UtcNow,
+        };
+    }
+
+    private static ReasoningMessage DeserializeReasoningMessage(JsonElement obj)
+    {
+        return new ReasoningMessage
+        {
+            Content = GetString(obj, "content") ?? "",
+            Id = GetString(obj, "id") ?? Guid.NewGuid().ToString("N"),
+            Timestamp = TryGetDateTime(obj, "timestamp") ?? DateTime.UtcNow,
+        };
+    }
+
+    private static SystemMessage DeserializeSystemMessage(JsonElement obj)
+    {
+        return new SystemMessage
+        {
+            Content = GetString(obj, "content") ?? "",
+            Id = GetString(obj, "id") ?? Guid.NewGuid().ToString("N"),
+            Timestamp = TryGetDateTime(obj, "timestamp") ?? DateTime.UtcNow,
         };
     }
 

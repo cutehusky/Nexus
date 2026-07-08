@@ -23,15 +23,15 @@ public class AgentRunSnapshot
     /// On resume, these are executed before the next LLM call to avoid the LLM
     /// seeing incomplete tool results in the message history.
     ///
-    /// <para>Stored as a list of (Id, Name, Arguments, MessageId) tuples,
-    /// matching the shape of <see cref="ReAct.ReActAgentRuntimeData.ToolCallsInThisIteration"/>.
+    /// <para>Each entry carries the tool call identity and optional <see cref="PendingToolCall.MessageId"/>
+    /// referencing the <c>AssistantMessage</c> that originally contained it.
     /// <c>IsInterruptResolved</c> is inferred from <c>MessageId</c>: if <c>MessageId</c>
     /// is empty (<c>null</c> or <c>string.Empty</c>), the tool call was registered from
     /// an interrupt resolution; otherwise it was registered from the LLM stream.</para>
     ///
     /// <para>Cleared after execution on resume. Null when no pending tool calls exist.</para>
     /// </summary>
-    public IReadOnlyList<(string Id, string Name, string Arguments, string MessageId)>? PendingToolCalls { get; set; }
+    public IReadOnlyList<PendingToolCall>? PendingToolCalls { get; set; }
 
     // ── Key-value store ──
 
