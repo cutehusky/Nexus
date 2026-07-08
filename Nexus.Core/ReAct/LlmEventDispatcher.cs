@@ -1,9 +1,8 @@
 using System.Collections.Generic;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.LLM;
-using Nexus.Core.ReAct;
 
-namespace Nexus.Core.Agent;
+namespace Nexus.Core.ReAct;
 
 /// <summary>
 /// Shared utility that dispatches <see cref="LlmStreamEvent"/> subtypes to the appropriate
@@ -17,7 +16,7 @@ public static class LlmEventDispatcher
     /// <summary>
     /// Dispatches an <see cref="LlmStreamEvent"/> to the appropriate handler based on its type.
     /// </summary>
-    public static IEnumerable<IEvent> Dispatch(LlmStreamEvent streamEvent, AgentRuntimeData runtime)
+    public static IEnumerable<IEvent> Dispatch(LlmStreamEvent streamEvent, ReActAgentRuntimeData runtime)
     {
         switch (streamEvent)
         {
@@ -55,7 +54,7 @@ public static class LlmEventDispatcher
 
     // ── Event handlers ──
 
-    private static IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleReasoningDeltaEvent(ReasoningDeltaEvent reasoningEvent, ReActAgentRuntimeData runtime)
     {
         // If there's pending text content, flush it first (reasoning starts a new segment)
         var flushedContentMessageId = runtime.FlushContentMessage();
@@ -73,7 +72,7 @@ public static class LlmEventDispatcher
         yield return CreateReasoningMessageContent(currentMsgId, reasoningEvent.ReasoningDelta);
     }
 
-    private static IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleTextDeltaEvent(TextDeltaEvent textEvent, ReActAgentRuntimeData runtime)
     {
         // If there's pending reasoning content, flush it first (text starts a new segment)
         var flushedReasoningMessageId = runtime.FlushReasoningMessage();
@@ -100,13 +99,13 @@ public static class LlmEventDispatcher
         yield return CreateToolCallArgs(tcArgs.ToolCallId, tcArgs.ArgumentsDelta);
     }
 
-    private static IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleToolCallFinishedEvent(ToolCallFinishedEvent tcFinished, ReActAgentRuntimeData runtime)
     {
         runtime.RegisterToolCall(tcFinished.ToolCallId, tcFinished.FunctionName, tcFinished.Arguments);
         yield return CreateToolCallEnd(tcFinished.ToolCallId);
     }
 
-    private static IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, AgentRuntimeData runtime)
+    private static IEnumerable<IEvent> HandleStreamCompletedEvent(StreamCompletedEvent completed, ReActAgentRuntimeData runtime)
     {
         runtime.TrackUsage(completed.Usage);
 

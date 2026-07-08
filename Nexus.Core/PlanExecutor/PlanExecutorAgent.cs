@@ -87,6 +87,17 @@ public class PlanExecutorAgent<T> : AgentBase<T>
     }
 
     /// <inheritdoc />
+    protected override AgentRuntimeData CreateRuntimeData(string threadId, string runId, string traceId)
+    {
+        return new PlanExecutorAgentRuntimeData
+        {
+            ThreadId = threadId,
+            RunId = runId,
+            TraceId = traceId,
+        };
+    }
+
+    /// <inheritdoc />
     protected override async IAsyncEnumerable<IEvent> StreamAsyncCore(
         string threadId,
         AgentRunInput input,
@@ -100,7 +111,6 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         await BuildContextAsync(threadId, input, globalState, cancellationToken);
 
         yield return CreateRunStarted(threadId, input);
-        // Note: input.InputMessages are already added by LoadContextAsync for new runs.
         await PersistContextAsync(threadId, globalState, cancellationToken);
 
         // ═══════════════════════════════════════════════════
@@ -108,6 +118,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         // Uses ReActAgent<ExecutionPlan> — AgentBase auto-generates
         // JSON Schema from ExecutionPlan type and auto-parses the response.
         // ═══════════════════════════════════════════════════
+        bool shouldSkipPlanner = false;
         while (globalState.TryAdvanceIteration())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -115,11 +126,39 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             Logger.LogAgentInfo("PlanExecutorAgent", $"Outer iteration {globalState.Iteration}/{globalState.MaxIterations}", globalState);
             yield return CreateStepStarted(globalState.Iteration);
 
+            // ── Checkpoint restore detection ──
+            // If a checkpoint was restored and ExecutingStepIndex >= 0,
+            // it means we were in the middle of step execution.
+            // Skip the planner phase and jump directly to step execution.
+            // If ExecutingStepIndex < 0, the planner was interrupted,
+            // so run the planner normally.
+            if (globalState.CheckpointRestored)
+            {
+                shouldSkipPlanner = globalState.ExecutingStepIndex >= 0;
+                globalState.CheckpointRestored = false;
+
+                if (shouldSkipPlanner)
+                {
+                    Logger.LogAgentInfo("PlanExecutorAgent",
+                        $"Checkpoint restored at iteration {globalState.Iteration}, " +
+                        $"resuming step execution from index {globalState.ExecutingStepIndex}.",
+                        globalState);
+                }
+                else
+                {
+                    Logger.LogAgentInfo("PlanExecutorAgent",
+                        $"Checkpoint restored at iteration {globalState.Iteration}, " +
+                        "restarting planner phase.",
+                        globalState);
+                }
+            }
+
             // ── Step 1: Planner ReAct agent thinks and manages the plan ──
             // Planner has management-only tools (AppendPlanStep, DeclareFinished, etc.)
             // AgentBase<ExecutionPlan>.BuildLlmRequest() auto-generates JSON schema
             // from ExecutionPlan type for structured output parsing.
-
+            if (!shouldSkipPlanner)
+            {
             var plannerReActConfig = BuildPlannerReActConfig();
             var plannerAgent = new ReActAgent<ExecutionPlan>(
                 $"{Id}_planner",
@@ -205,6 +244,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
 
                 if (TryGetOutput(globalState.FinalAggregatedResult, out var result))
                 {
+                    globalState.StateSnapshot.OutputResult = result;
                     yield return CreateRunFinished("success", result, globalState.TotalUsage);
                 }
                 else
@@ -214,6 +254,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
                 }
                 yield break;
             }
+            } // end of if (!shouldSkipPlanner)
 
             // ── Step 3: Execute pending steps via sub-agents ──
             var pendingSteps = globalState.GetPendingSteps();
@@ -230,10 +271,23 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             // in case an interrupt occurs.
             await PersistContextAsync(threadId, globalState, cancellationToken);
 
-            foreach (var step in pendingSteps)
+            // On restore, skip steps that were already completed or in-progress
+            // to jump to the correct position.
+            int startIndex = globalState.ExecutingStepIndex >= 0
+                ? globalState.ExecutingStepIndex
+                : 0;
+
+            for (int i = startIndex; i < pendingSteps.Count; i++)
             {
+                var step = pendingSteps[i];
                 cancellationToken.ThrowIfCancellationRequested();
+
+                // Skip steps that are already completed/failed/skipped on restore
+                if (step.Status != StepStatus.Pending)
+                    continue;
+
                 step.Status = StepStatus.InProgress;
+                globalState.ExecutingStepIndex = i;
 
                 bool stepInterrupted = false;
                 await foreach (var execEvent in _config.AgentRegistry.ExecuteStepAsync(step, globalState, threadId, cancellationToken))
@@ -292,6 +346,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         var fallbackOutput = globalState.FormatPlanForPrompt();
         if (TryGetOutput(fallbackOutput, out var fallbackResult))
         {
+            globalState.StateSnapshot.OutputResult = fallbackResult;
             yield return CreateRunFinished("success", fallbackResult, globalState.TotalUsage);
         }
         else

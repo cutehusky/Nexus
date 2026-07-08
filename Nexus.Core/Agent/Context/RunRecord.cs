@@ -11,7 +11,7 @@ namespace Nexus.Core.Agent.Context;
 /// </summary>
 public class AgentCheckpoint
 {
-    public int? Iteration { get; init; }
+    public int Iteration { get; init; }
     public LlmUsage? TotalUsage { get; init; }
 }
 

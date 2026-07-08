@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Nexus.Core.Agent.Context;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
@@ -19,7 +18,6 @@ namespace Nexus.Core.Agent;
 ///   Used to build LLM requests. Set via <see cref="SetMessages"/> at load time.</item>
 ///   <item><see cref="CurrentRun"/>.<see cref="RunRecord.Messages"/> — messages generated
 ///   ONLY in this run. Persisted via <see cref="IRunStore"/>.</item>
-///   <item><see cref="NewMessages"/> — delta tracking for persistence.</item>
 /// </list>
 /// </summary>
 public class AgentRuntimeData
@@ -33,10 +31,6 @@ public class AgentRuntimeData
     /// </summary>
     private readonly List<IMessage> _messages = [];
 
-    private readonly List<(string Id, string Name, string Arguments, string MessageId)> _toolCallsInThisIteration = new(); 
-    private readonly MessageBuilder _textMessage = new(); 
-    private readonly MessageBuilder _reasoningMessage = new();
-    
     // ── Read-only data access ──
 
     /// <summary>
@@ -46,12 +40,9 @@ public class AgentRuntimeData
     public IReadOnlyList<IMessage> Messages => _messages;
 
     /// <summary>
-    /// Tool calls that have been fully collected for the current iteration.
-    /// These are ready to be executed after the LLM stream completes.
+    /// Setter is protected to allow derived classes (e.g., <see cref="ReAct.ReActAgentRuntimeData"/>)
+    /// to reset iteration-scoped usage during their own <see cref="ResetIterationState"/> override.
     /// </summary>
-    public IReadOnlyList<(string Id, string Name, string Arguments, string MessageId)> ToolCallsInThisIteration
-        => _toolCallsInThisIteration;
-
     public LlmUsage? IterationUsage { get; private set; }
     
     /// <summary>
@@ -83,7 +74,7 @@ public class AgentRuntimeData
     /// A unique trace identifier for correlating all log entries
     /// associated with this agent run across the system.
     /// </summary>
-    public string? TraceId { get; set; }
+    public string? TraceId { get; init; }
 
     /// <summary>
     /// The state snapshot from the current run record.
@@ -102,8 +93,6 @@ public class AgentRuntimeData
 
     // ── Message operations ──
 
-    public bool HasToolCallsInThisIteration => _toolCallsInThisIteration.Count > 0;
-    
     /// <summary>
     /// Sets the cached message list (typically from parent-chain aggregation).
     /// These messages are NOT added to <see cref="CurrentRun"/> — they are the
@@ -139,113 +128,6 @@ public class AgentRuntimeData
         CurrentRun?.Messages.Add(message);
     }
 
-    // ── Tool call tracking ──
-
-    /// <summary>
-    /// Registers a completed tool call from the stream. Creates a new
-    /// <see cref="AssistantMessage"/> to hold the tool call and records
-    /// the message ID alongside the tool call tuple so that interrupt
-    /// creation can access <c>AssistantMessageId</c> without searching
-    /// the message list.
-    /// </summary>
-    public void RegisterToolCall(string toolCallId, string functionName, string arguments)
-    {
-        var messageId = Guid.NewGuid().ToString("N");
-        _toolCallsInThisIteration.Add((toolCallId, functionName, arguments, messageId));
-        
-        var message = new AssistantMessage
-        {
-            Id = messageId,
-            ToolCalls = [new LlmToolCall
-            {
-                Id = toolCallId,
-                FunctionName = functionName,
-                FunctionArguments = arguments
-            }]
-        };
-        AddNewMessage(message);
-    }
-    
-    public bool AcquireNewTextMessageBuilder(out string messageId)
-    {
-        if (!_textMessage.Ready)
-        {
-            messageId = _textMessage.StartNew();
-            return true;
-        }
-        messageId = _textMessage.MessageId!;
-        return false;
-    }
-    
-    public bool AcquireNewReasoningMessageBuilder(out string messageId)
-    {
-        if (!_reasoningMessage.Ready)
-        {
-            messageId = _reasoningMessage.StartNew();
-            return true;
-        }
-        messageId = _reasoningMessage.MessageId!;
-        return false;
-    }
-    
-    public void AppendTextDelta(string delta)
-    {
-        if (!_textMessage.Ready)
-            throw new InvalidOperationException("Cannot append text delta before starting a new message. Call AcquireNewTextMessageBuilder() first.");
-        _textMessage.Append(delta);
-    }
-    
-    public void AppendReasoningDelta(string delta)
-    {
-        if (!_reasoningMessage.Ready)
-            throw new InvalidOperationException("Cannot append reasoning delta before starting a new message. Call AcquireNewReasoningMessageBuilder() first.");
-        _reasoningMessage.Append(delta);
-    }
-
-    // ── Flush operations ──
-
-    /// <summary>
-    /// Flushes buffered text content into an <see cref="AssistantTextMessage"/>.
-    /// The message is added to the cache, new-message tracking, and current run.
-    /// </summary>
-    public string? FlushContentMessage()
-    {
-        var msgId = _textMessage.MessageId;
-        if (_textMessage is { HasContent: true, MessageId: not null })
-        {
-            var message = new AssistantTextMessage
-            {
-                Id = _textMessage.MessageId,
-                Content = _textMessage.Content
-            };
-
-            AddNewMessage(message);
-        }
-        _textMessage.Reset();
-        return msgId;
-    }
-
-    /// <summary>
-    /// Flushes buffered reasoning content into a <see cref="ReasoningMessage"/>.
-    /// The message is added to the cache, new-message tracking, and current run.
-    /// </summary>
-    public string? FlushReasoningMessage()
-    {
-        var msgId = _reasoningMessage.MessageId;
-        if (_reasoningMessage is { HasContent: true, MessageId: not null })
-        {
-            var message = new ReasoningMessage
-            {
-                Id = _reasoningMessage.MessageId,
-                Content = _reasoningMessage.Content
-            };
-
-            AddNewMessage(message);
-        }
-        _reasoningMessage.Reset();
-        return msgId;
-    }
-
     // ── Iteration management ──
 
     /// <summary>
@@ -269,11 +151,8 @@ public class AgentRuntimeData
     /// <summary>
     /// Resets per-iteration state: clears builders, tool call lists, and message IDs.
     /// </summary>
-    private void ResetIterationState()
+    protected virtual void ResetIterationState()
     {
-        _textMessage.Reset();
-        _reasoningMessage.Reset();
-        _toolCallsInThisIteration.Clear();
         IterationUsage = null;
     }
 
@@ -298,15 +177,10 @@ public class AgentRuntimeData
         CurrentRun?.IsFinished = true;
     }
 
-    public virtual bool Restore(AgentCheckpoint? checkpoint)
+    public virtual void Restore(AgentCheckpoint checkpoint)
     {
-        if (checkpoint?.Iteration == null)
-            return false;
-        
-        Iteration = checkpoint.Iteration.Value;
+        Iteration = checkpoint.Iteration;
         TotalUsage = checkpoint.TotalUsage;
-
-        return true;
     }
 
     /// <summary>

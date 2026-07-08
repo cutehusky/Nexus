@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Nexus.Core.Agent.Context;
 
@@ -16,6 +17,21 @@ public class AgentRunSnapshot
     /// the original interrupt requests.
     /// </summary>
     public IReadOnlyList<Interrupt> PendingInterrupts { get; set; } = System.Array.Empty<Interrupt>();
+
+    /// <summary>
+    /// Tool calls that were pending when an interrupt occurred during tool execution.
+    /// On resume, these are executed before the next LLM call to avoid the LLM
+    /// seeing incomplete tool results in the message history.
+    ///
+    /// <para>Stored as a list of (Id, Name, Arguments, MessageId) tuples,
+    /// matching the shape of <see cref="ReAct.ReActAgentRuntimeData.ToolCallsInThisIteration"/>.
+    /// <c>IsInterruptResolved</c> is inferred from <c>MessageId</c>: if <c>MessageId</c>
+    /// is empty (<c>null</c> or <c>string.Empty</c>), the tool call was registered from
+    /// an interrupt resolution; otherwise it was registered from the LLM stream.</para>
+    ///
+    /// <para>Cleared after execution on resume. Null when no pending tool calls exist.</para>
+    /// </summary>
+    public IReadOnlyList<(string Id, string Name, string Arguments, string MessageId)>? PendingToolCalls { get; set; }
 
     // ── Key-value store ──
 
@@ -49,12 +65,22 @@ public class AgentRunSnapshot
     public bool Delete(string key) => _store.Remove(key);
     
     public IReadOnlyDictionary<string, object> GetAll() => _store;
+
+    /// <summary>
+    /// The final output result produced by the agent run.
+    /// Populated when the run completes with a result (success or interrupt).
+    /// Stored as <see cref="object"/>? to avoid making the snapshot generic;
+    /// consumers can cast to the expected type.
+    /// </summary>
+    public object? OutputResult { get; set; }
     
     public AgentRunSnapshot Clone()
     {
         var clone = new AgentRunSnapshot
         {
-            PendingInterrupts = new List<Interrupt>(PendingInterrupts)
+            PendingInterrupts = new List<Interrupt>(PendingInterrupts),
+            PendingToolCalls = PendingToolCalls?.ToList(),
+            OutputResult = OutputResult
         };
         foreach (var kvp in _store)
         {

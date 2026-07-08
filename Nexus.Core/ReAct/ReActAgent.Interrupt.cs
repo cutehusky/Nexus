@@ -292,86 +292,39 @@ public partial class ReActAgent<T>
     /// For all other interrupts, the resolved payload is injected as a tool result.
     /// Yields <see cref="ToolCallResult"/> events for each resolved tool call.
     /// </summary>
+#pragma warning disable CS1998 // Async method lacks await operators (yield return produces IAsyncEnumerable)
     private async IAsyncEnumerable<IEvent> ApplyResolvedCalls(
         ResolvedToolCall[] resolvedCalls,
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
+#pragma warning restore CS1998
     {
+        var reactRuntime = (ReActAgentRuntimeData)runtime;
+
         foreach (var item in resolvedCalls)
         {
             var (interrupt, toolCall, resolution) = item;
 
-            // ── InterruptReasons.ToolCall: execute the tool with resolved args ──
+            // ── InterruptReasons.ToolCall: register the tool call for execution ──
+            // Instead of executing the tool directly here, register it into the
+            // runtime's tool call list so the main loop's ExecuteToolCallsAsync
+            // handles it — reusing the same execution path (error handling,
+            // interrupt detection, message creation, persistence).
             if (interrupt.Reason == InterruptReasons.ToolCall &&
                 resolution.Status == InterruptResolutionStatus.Resolved)
             {
-                var tool = ResolveTool(toolCall.FunctionName);
-                ToolResult result;
-
-                if (tool != null)
-                {
-                    try
-                    {
-                        Logger.LogAgentInfo("ReActAgent",
-                            $"Executing tool '{toolCall.FunctionName}' after interrupt resume " +
-                            $"with args: {toolCall.FunctionArguments} (toolCallId={toolCall.Id})", runtime);
-                        result = await tool.ExecuteAsyncAfterResolve(
-                            toolCall.FunctionArguments, runtime, toolCall.Id, cancellationToken);
-                    }
-                    catch (NotImplementedException)
-                    {
-                        throw new InvalidOperationException(
-                            $"Tool '{toolCall.FunctionName}' (toolCallId={toolCall.Id}) " +
-                            $"does not implement ExecuteAsyncAfterResolve, which is required for " +
-                            $"handling resolved interrupts. Please implement this method in the tool.");
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogAgentInfo("ReActAgent",
-                            $"Tool execution error for '{toolCall.FunctionName}' after resume: " +
-                            $"{ex.Message} (toolCallId={toolCall.Id})", runtime);
-                        result = ToolResult.FromError($"Tool execution error: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    Logger.LogAgentInfo("ReActAgent",
-                        $"Unknown tool on resume: '{toolCall.FunctionName}' (toolCallId={toolCall.Id})", runtime);
-                    result = ToolResult.FromError($"Unknown tool: '{toolCall.FunctionName}'");
-                }
-
-                if (result.IsInterrupted)
-                {
-                    throw new InvalidOperationException(
-                        $"Tool '{toolCall.FunctionName}' (toolCallId={toolCall.Id}) " +
-                        $"returned an interrupt during resume, which is not allowed. " +
-                        $"Interrupts can only be emitted during the initial run, not on resume.");
-                }
-
-                runtime.AddNewMessage(result.SubAgentId != null
-                    ? new SubAgentTextMessage
-                    {
-                        ToolCallId = toolCall.Id,
-                        IsSuccess = result.Success,
-                        Content = result.Content ?? "",
-                        Error = result.ErrorMessage,
-                        SubAgentId = result.SubAgentId,
-                        SubThreadId = result.SubThreadId ?? ""
-                    }
-                    : new ToolTextMessage
-                    {
-                        ToolCallId = toolCall.Id,
-                        IsSuccess = result.Success,
-                        Content = result.Content ?? "",
-                        Error = result.ErrorMessage
-                    });
                 Logger.LogAgentInfo("ReActAgent",
-                    $"Resolved interrupt '{resolution.InterruptId}' → " +
-                    $"executed tool '{toolCall.Id}' ({toolCall.FunctionName}), " +
-                    $"status={resolution.Status}", runtime);
+                    $"Registering tool '{toolCall.FunctionName}' after interrupt resume " +
+                    $"for execution in main loop (toolCallId={toolCall.Id})", runtime);
 
-                yield return CreateToolCallResult(
-                    toolCall.Id, result.Content ?? result.ErrorMessage ?? "", "tool");
+                // RegisterInterruptResolvedToolCall adds the tool call to
+                // the pending list (with empty MessageId, indicating interrupt-resolved)
+                // WITHOUT creating an AssistantMessage — the original tool call's
+                // AssistantMessage was already added during the initial LLM response.
+                reactRuntime.RegisterInterruptResolvedToolCall(
+                    toolCall.Id,
+                    toolCall.FunctionName,
+                    toolCall.FunctionArguments);
             }
             else
             {

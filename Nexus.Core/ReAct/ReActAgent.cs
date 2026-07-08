@@ -64,38 +64,74 @@ public partial class ReActAgent<T> : AgentBase<T>
     }
 
     /// <inheritdoc />
+    protected override AgentRuntimeData CreateRuntimeData(string threadId, string runId, string traceId)
+    {
+        return new ReActAgentRuntimeData
+        {
+            ThreadId = threadId,
+            RunId = runId,
+            TraceId = traceId,
+        };
+    }
+
+    /// <inheritdoc />
     protected override async IAsyncEnumerable<IEvent> StreamAsyncCore(
         string threadId,
         AgentRunInput input,
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        Logger.LogAgentInfo("ReActAgent", $"StreamAsync starting", runtime);
-        await BuildContextAsync(threadId, input, runtime, cancellationToken);
+        var reactRuntime = (ReActAgentRuntimeData)runtime;
+        
+        Logger.LogAgentInfo("ReActAgent", "StreamAsync starting", runtime);
+        var isNewRun = await BuildContextAsync(threadId, input, runtime, cancellationToken);
 
         // Emit RunStarted at the beginning
         yield return CreateRunStarted(threadId, input);
         
-        // ── Resume from interrupt ──
-        // If there are pending interrupts from a previous run, the client MUST provide
-        // resolved interrupts to resume. A new run without resume data or with invalid
-        // resume data is an error.
-        // For InterruptReasons.ToolCall interrupts, the tool is actually executed
-        // with the (potentially user-edited) arguments from the resolved payload.
-        var hasResumeError = false;
-        await foreach (var e in HandleResumeInterrupts(input, runtime, cancellationToken))
+        if (isNewRun)
         {
-            if (e is RunError)
-                hasResumeError = true;
-            yield return e;
+            // ── Resume from interrupt ──
+            // If there are pending interrupts from a previous run, the client MUST provide
+            // resolved interrupts to resume. A new run without resume data or with invalid
+            // resume data is an error.
+            // For InterruptReasons.ToolCall interrupts, the tool is actually executed
+            // with the (potentially user-edited) arguments from the resolved payload.
+            var hasResumeError = false;
+            await foreach (var e in HandleResumeInterrupts(input, runtime, cancellationToken))
+            {
+                if (e is RunError)
+                    hasResumeError = true;
+                yield return e;
+                if (hasResumeError)
+                    yield break;
+            }
             if (hasResumeError)
                 yield break;
+            
+            // Add input messages for the new branch run after loading parent messages
+            runtime.AddNewMessages(input.InputMessages);
+            // Persist after loading context and applying resolved interrupts, before the first LLM call
+            await PersistContextAsync(threadId, runtime, cancellationToken);
         }
-        if (hasResumeError)
-            yield break;
-        
-        // Persist after loading context and applying resolved interrupts, before the first LLM call
-        await PersistContextAsync(threadId, runtime, cancellationToken);
+
+        // ── Resume pending tool calls from interrupted run ──
+        // If the previous run was interrupted during tool execution, there may be
+        // remaining tool calls saved in StateSnapshot.PendingToolCalls.
+        // Append them to any tool calls already registered by ApplyResolvedCalls
+        // so they all get executed before the next LLM call.
+        if (runtime.StateSnapshot.PendingToolCalls is { Count: > 0 })
+        {
+            Logger.LogAgentInfo("ReActAgent",
+                $"Appending {runtime.StateSnapshot.PendingToolCalls.Count} pending tool call(s) " +
+                $"from interrupted run for execution before next LLM call...", runtime);
+
+            reactRuntime.AppendToolCalls(runtime.StateSnapshot.PendingToolCalls);
+            runtime.StateSnapshot.PendingToolCalls = null;
+
+            // Persist the cleared snapshot
+            await PersistContextAsync(threadId, runtime, cancellationToken);
+        }
 
         runtime.MaxIterations = _config.MaxIterations;
         while (runtime.TryAdvanceIteration())
@@ -104,38 +140,61 @@ public partial class ReActAgent<T> : AgentBase<T>
 
             yield return CreateStepStarted(runtime.Iteration);
 
-            var llmRequest = BuildLlmRequest(runtime.Messages, runtime.Iteration == 0 && input.ResolvedInterrupts is not { Count: > 0 }, runtime.TraceId);
+            // ── Resume detection ──
+            // If tool calls exist after TryAdvanceIteration, they were either:
+            // 1. Restored from a crash checkpoint (remaining unexecuted tools)
+            // 2. Loaded from PendingToolCalls (interrupt resume)
+            // In both cases, skip the LLM call and execute remaining tools directly.
+            var isResumingToolExecution = reactRuntime.HasToolCallsInThisIteration;
 
-            var loggedStream = Logger.LogLlmStream("ReActAgent", _config.LlmProvider.StreamAsync(llmRequest, cancellationToken), cancellationToken);
-            await foreach (var streamEvent in loggedStream)
+            if (isResumingToolExecution)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                foreach (var e in HandleLlmStreamEvent(streamEvent, runtime))
-                    yield return e;
+                Logger.LogAgentInfo("ReActAgent",
+                    $"Resuming tool execution: {reactRuntime.ToolCallsInThisIteration.Count} tool(s) remaining to execute",
+                    runtime);
+            }
+            else
+            {
+                var llmRequest = BuildLlmRequest(runtime.Messages,
+                    runtime.Iteration == 0 && input.ResolvedInterrupts is not { Count: > 0 }, runtime.TraceId);
+
+                var loggedStream = Logger.LogLlmStream("ReActAgent",
+                    _config.LlmProvider.StreamAsync(llmRequest, cancellationToken), cancellationToken);
+                await foreach (var streamEvent in loggedStream)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    foreach (var e in HandleLlmStreamEvent(streamEvent, runtime))
+                        yield return e;
+                }
+                // Persist after stream completion (or after resume detection),
+                // before tool execution, to ensure all messages are saved.
+                await PersistContextAsync(threadId, runtime, cancellationToken);
             }
 
-            var hasToolCalls = runtime.HasToolCallsInThisIteration;
-            // Persist after stream completion, before tool execution, to ensure all messages are saved
-            await PersistContextAsync(threadId, runtime, cancellationToken);
-
-            if (!hasToolCalls)
+            var hasToolCalls = reactRuntime.HasToolCallsInThisIteration;
+            if (!hasToolCalls) // finish run if no tool calls were generated
             {
-                Logger.LogAgentInfo("ReActAgent", "No tool calls detected.", runtime);
                 yield return CreateStepFinished(runtime.Iteration, runtime.IterationUsage);
 
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))
                 {
+                    runtime.StateSnapshot.OutputResult = result;
                     runtime.SetRunFinished();
                     await PersistContextAsync(threadId, runtime, cancellationToken);
                     
+                    Logger.LogAgentInfo("ReActAgent", $"Final result parsed successfully: {result}", runtime);
                     yield return CreateRunFinished("success", result, runtime.TotalUsage);
                 }
                 else
                 {
+                    runtime.SetRunFinished();
+                    await PersistContextAsync(threadId, runtime, cancellationToken);
+                    
                     Logger.LogAgentInfo("ReActAgent", "Cannot parse final result from assistant messages.", runtime);
                     yield return CreateRunError("Cannot parse final result from assistant messages.", code: "parse_error", usage: runtime.TotalUsage);
                 }
+                
                 yield break;
             }
 
@@ -145,12 +204,9 @@ public partial class ReActAgent<T> : AgentBase<T>
             // ── Check for interrupt after tool execution ──
             if (runtime.StateSnapshot.PendingInterrupts is { Count: > 0 })
             {
-                Logger.LogAgentInfo("ReActAgent", "Run interrupted after tool execution", runtime);
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
-
-                runtime.SetRunFinished();
-                await PersistContextAsync(threadId, runtime, cancellationToken);
                 
+                Logger.LogAgentInfo("ReActAgent", "Run interrupted after tool execution", runtime);
                 yield return CreateRunFinished(
                     "interrupt",
                     default,

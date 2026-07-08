@@ -13,6 +13,6 @@ public partial class ReActAgent<T>
     /// </summary>
     private static IEnumerable<IEvent> HandleLlmStreamEvent(LlmStreamEvent streamEvent, AgentRuntimeData runtime)
     {
-        return LlmEventDispatcher.Dispatch(streamEvent, runtime);
+        return LlmEventDispatcher.Dispatch(streamEvent, (ReActAgentRuntimeData)runtime);
     }
 }

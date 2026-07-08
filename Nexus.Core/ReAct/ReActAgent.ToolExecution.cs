@@ -20,11 +20,19 @@ public partial class ReActAgent<T>
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        foreach (var (toolCallId, funcName, funcArgs, assistantMessageId) in runtime.ToolCallsInThisIteration)
+        var reactRuntime = (ReActAgentRuntimeData)runtime;
+
+        // Keep executing while there are pending tool calls.
+        // After each execution, the tool call is popped from the list.
+        while (reactRuntime.HasToolCallsInThisIteration)
         {
+            var (toolCallId, funcName, funcArgs, assistantMessageId) = reactRuntime.ToolCallsInThisIteration[0];
+            
+            // Infer IsInterruptResolved from MessageId emptiness:
+            // empty MessageId → tool call was registered from an interrupt resolution.
+            var isInterruptResolved = string.IsNullOrEmpty(assistantMessageId);
+            
             // ── Resolve tool across all collections ──
-            // The LLM may call with a prefixed name like "[BuiltIn] web_search"
-            // or just "web_search" (backward-compatible).
             var tool = ResolveTool(funcName);
             ToolResult result;
 
@@ -32,8 +40,36 @@ public partial class ReActAgent<T>
             {
                 try
                 {
-                    Logger.LogAgentInfo("ReActAgent", $"Executing tool '{funcName}' with args: {funcArgs} (toolCallId={toolCallId})", runtime);
-                    result = await tool.ExecuteAsync(funcArgs, runtime, toolCallId, cancellationToken);
+                    Logger.LogAgentInfo("ReActAgent", $"Executing tool '{funcName}' with args: {funcArgs} (toolCallId={toolCallId}, isInterruptResolved={isInterruptResolved})", runtime);
+                    if (isInterruptResolved)
+                    {
+                        // Interrupt-resolved tool calls use ExecuteAsyncAfterResolve
+                        // to respect the (potentially user-edited) arguments.
+                        result = await tool.ExecuteAsyncAfterResolve(
+                            funcArgs, runtime, toolCallId, cancellationToken);
+                        if (result.IsInterrupted)
+                            throw new InvalidToolOperationException(
+                                $"Tool '{funcName}' (toolCallId={toolCallId}) " +
+                                $"returned an interrupt during ExecuteAsyncAfterResolve, which is not allowed. " +
+                                $"Tools must return a final result when called from a resolved interrupt.");
+                    }
+                    else
+                    {
+                        // Normal LLM-generated tool calls use ExecuteAsync.
+                        result = await tool.ExecuteAsync(
+                            funcArgs, runtime, toolCallId, cancellationToken);
+                    }
+                }
+                catch (NotImplementedException) when (isInterruptResolved)
+                {
+                    throw new InvalidOperationException(
+                        $"Tool '{funcName}' (toolCallId={toolCallId}) " +
+                        $"does not implement ExecuteAsyncAfterResolve, which is required for " +
+                        $"handling resolved interrupts. Please implement this method in the tool.");
+                }
+                catch (InvalidToolOperationException)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -46,7 +82,10 @@ public partial class ReActAgent<T>
                 Logger.LogAgentInfo("ReActAgent", $"Unknown tool: '{funcName}' (toolCallId={toolCallId})", runtime);
                 result = ToolResult.FromError($"Unknown tool: '{funcName}'");
             }
-
+            
+            // Remove the executed tool call from the list, regardless of success or failure.
+            reactRuntime.RemoveFirstToolCall();
+            
             // ── Check for interrupt ──
             if (result.IsInterrupted)
             {
@@ -74,18 +113,20 @@ public partial class ReActAgent<T>
                         Metadata = metadata
                     }
                 ];
+                // Save remaining tool calls (IsInterruptResolved is inferred from empty MessageId)
+                var remainingToolCalls = reactRuntime.ToolCallsInThisIteration.ToList();
+                runtime.StateSnapshot.PendingToolCalls = remainingToolCalls.Count > 0
+                    ? remainingToolCalls
+                    : null;
+                runtime.SetRunFinished();
                 await PersistContextAsync(threadId, runtime, cancellationToken);
-                
-                // Do NOT add a ToolTextMessage for the interrupted tool call.
-                // The tool result will be provided by the human on resume.
-                // Do NOT persist the tool result — the run is paused.
 
                 yield return CreateToolCallResult(
                     toolCallId,
                     $"Interrupted: {interrupt.Reason}",
                     "interrupt");
 
-                yield break; // Stop executing further tools in this iteration
+                yield break;
             }
 
             runtime.AddNewMessage(result.SubAgentId != null
@@ -105,8 +146,6 @@ public partial class ReActAgent<T>
                     Content = result.Content ?? "",
                     Error = result.ErrorMessage
                 });
-
-            // Persist after each tool result
             await PersistContextAsync(threadId, runtime, cancellationToken);
 
             yield return CreateToolCallResult(toolCallId, result.Content ?? result.ErrorMessage ?? "", "tool");
@@ -115,11 +154,6 @@ public partial class ReActAgent<T>
 
     // ── Tool resolution across collections ──
 
-    /// <summary>
-    /// Resolves a tool by its name across all <see cref="ReActAgent&lt;T&gt;.ToolCollections"/>.
-    /// Returns the first matching tool found (iterates collections in order).
-    /// If multiple collections have a tool with the same name, the first one wins.
-    /// </summary>
     private ITool? ResolveTool(string funcName)
     {
         return ToolCollections

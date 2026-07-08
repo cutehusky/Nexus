@@ -142,6 +142,21 @@ public abstract class AgentBase<T> : IAgent<T>
         return StreamAsyncInternal(threadId, input, tcs, cancellationToken);
     }
 
+    /// <summary>
+    /// Factory method for creating the runtime data instance for this agent type.
+    /// Override in derived classes to return the correct runtime data subclass
+    /// (e.g., <see cref="ReAct.ReActAgentRuntimeData"/> or <see cref="PlanExecutor.PlanExecutorAgentRuntimeData"/>).
+    /// </summary>
+    protected virtual AgentRuntimeData CreateRuntimeData(string threadId, string runId, string traceId)
+    {
+        return new AgentRuntimeData
+        {
+            ThreadId = threadId,
+            RunId = runId,
+            TraceId = traceId,
+        };
+    }
+
     private async IAsyncEnumerable<IEvent> StreamAsyncInternal(
         string threadId,
         AgentRunInput input,
@@ -151,12 +166,7 @@ public abstract class AgentBase<T> : IAgent<T>
         // Generate a unique trace ID for correlating all log entries in this run
         var traceId = Guid.NewGuid().ToString("N")[..12];
 
-        var runtime = new AgentRuntimeData
-        {
-            ThreadId = threadId,
-            RunId = input.RunId,
-            TraceId = traceId,
-        };
+        var runtime = CreateRuntimeData(threadId, input.RunId, traceId);
     
         var loggedStream = Logger.LogAgentStream(
             GetType().Name,
@@ -249,8 +259,9 @@ public abstract class AgentBase<T> : IAgent<T>
     ///     If <c>input.RunId</c> does <b>not</b> exist and no parent → new root run.
     ///   </description></item>
     /// </list>
+    /// <returns>Whether this is a new run (true) or a resumed run (false).</returns>
     /// </summary>
-    protected async Task BuildContextAsync(
+    protected async Task<bool> BuildContextAsync(
         string threadId,
         AgentRunInput input,
         AgentRuntimeData runtime,
@@ -269,15 +280,20 @@ public abstract class AgentBase<T> : IAgent<T>
                 throw new InvalidOperationException(
                     $"Run '{input.RunId}' is already finished. Cannot resume or retry a finished run.");
             }
+            if (existingRun.Checkpoint is null)
+            {
+                Logger.LogAgentInfo(GetType().Name,
+                    $"Run '{input.RunId}' is unfinished but has no checkpoint. Cannot resume.",
+                    runtime);
+                throw new InvalidOperationException(
+                    $"Run '{input.RunId}' is unfinished but has no checkpoint. Cannot resume.");
+            }
             
             runtime.CurrentRun = existingRun;
 
             Logger.LogAgentInfo(GetType().Name,
                 $"Resuming unfinished run '{input.RunId}' (iteration checkpoint may apply)", runtime);
-
-            // Run was not finished (interrupted or error) → restore checkpoint
-            TryRestoreRunCheckpoint(runtime);
-            
+            runtime.Restore(existingRun.Checkpoint);
             Logger.LogAgentInfo(GetType().Name,
                 $"Restored unfinished run '{input.RunId}' (iteration={runtime.Iteration})", runtime);
 
@@ -285,13 +301,15 @@ public abstract class AgentBase<T> : IAgent<T>
             // Input messages are NOT re-added for restored runs to avoid duplication.
             var messages = await RunStore.GetAggregatedMessagesAsync(threadId, input.RunId);
             runtime.SetMessages(messages); // set the message list in runtime
+            return false;
         }
-        else if (!string.IsNullOrEmpty(input.ParentRunId))
+
+        if (!string.IsNullOrEmpty(input.ParentRunId))
         {
             // ── New branch from parent run ──
             var parentRun = await RunStore.GetRunAsync(threadId, input.ParentRunId)
-                             ?? throw new InvalidOperationException(
-                                 $"Parent run '{input.ParentRunId}' not found.");
+                            ?? throw new InvalidOperationException(
+                                $"Parent run '{input.ParentRunId}' not found.");
 
             // Create a new run record branching from the parent
             var newRun = new RunRecord
@@ -303,19 +321,13 @@ public abstract class AgentBase<T> : IAgent<T>
                 IsFinished = false,
             };
             runtime.CurrentRun = newRun;
-            
+
             Logger.LogAgentInfo(GetType().Name,
                 $"Creating new branch run '{input.RunId}' from parent '{input.ParentRunId}'", runtime);
-            await RunStore.SaveRunAsync(newRun);
-            Logger.LogAgentInfo(GetType().Name,
-                $"Created new branch run '{input.RunId}' from parent '{input.ParentRunId}'", runtime);
            
             // Load aggregated messages from the parent chain
             var aggregatedMessages = await RunStore.GetAggregatedMessagesAsync(threadId, input.ParentRunId);
             runtime.SetMessages(aggregatedMessages); // set the message list in runtime
-            
-            // Add input messages for the new branch run after loading parent messages
-            runtime.AddNewMessages(input.InputMessages);
         }
         else
         {
@@ -328,16 +340,11 @@ public abstract class AgentBase<T> : IAgent<T>
                 IsFinished = false,
             };
             runtime.CurrentRun = newRun;
-            
+
             Logger.LogAgentInfo(GetType().Name,
                 $"Creating new root run '{input.RunId}' in thread '{threadId}'", runtime);
-            await RunStore.SaveRunAsync(newRun);
-            Logger.LogAgentInfo(GetType().Name,
-                $"Created new root run '{input.RunId}' in thread '{threadId}'", runtime);
-            
-            // Add input messages for the new root run
-            runtime.AddNewMessages(input.InputMessages);
         }
+        return true;
     }
 
     // ── Context persistence ──
@@ -374,21 +381,6 @@ public abstract class AgentBase<T> : IAgent<T>
     // ═══════════════════════════════════════════════════════════
     // Run Checkpoint (restore runtime state for error recovery)
     // ═══════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Attempts to restore a previously saved run checkpoint from
-    /// <see cref="RunRecord.Checkpoint"/>.
-    /// On success, the runtime's iteration is set back by one so that
-    /// <see cref="AgentRuntimeData.TryAdvanceIteration"/> will increment
-    /// back to the saved iteration, allowing the agent loop to retry from
-    /// the point of failure.
-    /// Returns true if a checkpoint was found and restored.
-    /// </summary>
-    protected static bool TryRestoreRunCheckpoint(AgentRuntimeData runtime)
-    {
-        var checkpoint = runtime.CurrentRun?.Checkpoint;
-        return runtime.Restore(checkpoint);
-    }
 
     // ── LLM request building ──
 

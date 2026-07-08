@@ -93,6 +93,49 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
     /// </summary>
     public LlmUsage? ExecutorAccumulatedUsage { get; set; }
 
+    /// <summary>
+    /// The index of the step currently being executed by a sub-agent.
+    /// Set to -1 when no step is being executed (e.g., during planner phase).
+    /// Used by checkpoint restore to know where to jump back into execution.
+    /// </summary>
+    public int ExecutingStepIndex { get; set; } = -1;
+
+    // ── Planner agent tracking (for checkpoint restore positioning) ──
+
+    /// <summary>Agent ID of the planner ReAct agent (e.g., "agent_planner").</summary>
+    public string? PlannerAgentId { get; set; }
+
+    /// <summary>Run ID of the current planner agent execution.</summary>
+    public string? PlannerRunId { get; set; }
+
+    /// <summary>Thread ID used for the planner agent execution.</summary>
+    public string? PlannerThreadId { get; set; }
+
+    // ── Executor agent tracking (for checkpoint restore positioning) ──
+
+    /// <summary>Agent ID of the current executor sub-agent (e.g., "agent_executor").</summary>
+    public string? ExecutorAgentId { get; set; }
+
+    /// <summary>Run ID of the current executor sub-agent execution.</summary>
+    public string? ExecutorRunId { get; set; }
+
+    /// <summary>Step ID of the step currently being executed.</summary>
+    public string? ExecutorStepId { get; set; }
+
+    /// <summary>Thread ID used for the current executor sub-agent execution.</summary>
+    public string? ExecutorThreadId { get; set; }
+
+    // ── Checkpoint restore tracking ──
+
+    /// <summary>
+    /// Set to true when a checkpoint was restored via <see cref="Restore"/>.
+    /// Used by <see cref="PlanExecutorAgent{T}"/> to detect whether the
+    /// planner has run and which step was being executed, enabling it to
+    /// jump to the correct position in the outer loop.
+    /// Reset to false after positioning is handled.
+    /// </summary>
+    public bool CheckpointRestored { get; set; }
+
     // ── Step management helpers ──
 
     /// <summary>
@@ -190,7 +233,7 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
     /// <see cref="BuildCheckpoint"/> creates one via the override.</para>
     /// </summary>
     /// <inheritdoc />
-    public override bool Restore(AgentCheckpoint? checkpoint)
+    public override void Restore(AgentCheckpoint checkpoint)
     {
         // Restore plan-specific state by casting to PlanExecutorCheckpoint
         if (checkpoint is PlanExecutorCheckpoint planCheckpoint)
@@ -202,10 +245,29 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
             IsTaskGloballyFinished = planCheckpoint.IsTaskGloballyFinished;
             FinalAggregatedResult = planCheckpoint.FinalAggregatedResult;
             ExecutorAccumulatedUsage = planCheckpoint.ExecutorAccumulatedUsage;
+            ExecutingStepIndex = planCheckpoint.ExecutingStepIndex;
+            PlannerAgentId = planCheckpoint.PlannerAgentId;
+            PlannerRunId = planCheckpoint.PlannerRunId;
+            PlannerThreadId = planCheckpoint.PlannerThreadId;
+            ExecutorAgentId = planCheckpoint.ExecutorAgentId;
+            ExecutorRunId = planCheckpoint.ExecutorRunId;
+            ExecutorStepId = planCheckpoint.ExecutorStepId;
+            ExecutorThreadId = planCheckpoint.ExecutorThreadId;
+        }
+        else
+        {
+            ExecutingStepIndex = -1;
+            PlannerAgentId = null;
+            PlannerRunId = null;
+            PlannerThreadId = null;
+            ExecutorAgentId = null;
+            ExecutorRunId = null;
+            ExecutorStepId = null;
+            ExecutorThreadId = null;
         }
 
-        // Restore base checkpoint data (iteration, total usage)
-        return base.Restore(checkpoint);
+        CheckpointRestored = true;
+        base.Restore(checkpoint);
     }
 
     /// <inheritdoc />
@@ -219,6 +281,14 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
             IsTaskGloballyFinished = IsTaskGloballyFinished,
             FinalAggregatedResult = FinalAggregatedResult,
             ExecutorAccumulatedUsage = ExecutorAccumulatedUsage,
+            ExecutingStepIndex = ExecutingStepIndex,
+            PlannerAgentId = PlannerAgentId,
+            PlannerRunId = PlannerRunId,
+            PlannerThreadId = PlannerThreadId,
+            ExecutorAgentId = ExecutorAgentId,
+            ExecutorRunId = ExecutorRunId,
+            ExecutorStepId = ExecutorStepId,
+            ExecutorThreadId = ExecutorThreadId,
         };
     }
 
@@ -232,5 +302,13 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
         public bool IsTaskGloballyFinished { get; init; }
         public string? FinalAggregatedResult { get; init; }
         public LlmUsage? ExecutorAccumulatedUsage { get; init; }
+        public int ExecutingStepIndex { get; init; }
+        public string? PlannerAgentId { get; init; }
+        public string? PlannerRunId { get; init; }
+        public string? PlannerThreadId { get; init; }
+        public string? ExecutorAgentId { get; init; }
+        public string? ExecutorRunId { get; init; }
+        public string? ExecutorStepId { get; init; }
+        public string? ExecutorThreadId { get; init; }
     }
 }
