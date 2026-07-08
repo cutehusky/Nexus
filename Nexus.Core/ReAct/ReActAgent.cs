@@ -118,8 +118,11 @@ public partial class ReActAgent<T> : AgentBase<T>
         // ── Resume pending tool calls from interrupted run ──
         // If the previous run was interrupted during tool execution, there may be
         // remaining tool calls saved in StateSnapshot.PendingToolCalls.
-        // Append them to any tool calls already registered by ApplyResolvedCalls
+        // Append them to any tool calls already registered by HandleResumeInterrupts
         // so they all get executed before the next LLM call.
+        // NOTE: For crash recovery (Iteration > 0), these will be cleared by
+        // ResetIterationState() inside TryAdvanceIteration(). The crash-recovery
+        // case is handled separately via TryRecoverPendingToolCalls() inside the loop.
         if (runtime.StateSnapshot.PendingToolCalls is { Count: > 0 })
         {
             Logger.LogAgentInfo("ReActAgent",
@@ -138,12 +141,23 @@ public partial class ReActAgent<T> : AgentBase<T>
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            // ── Crash-recovery: recover checkpoint tool calls ──
+            // ResetIterationState() (called inside TryAdvanceIteration when
+            // Iteration > 0) clears _toolCallsInThisIteration. Restore() saved
+            // a backup via _pendingToolCallBackup. Re-inject it here.
+            if (reactRuntime.TryRecoverPendingToolCalls())
+            {
+                Logger.LogAgentInfo("ReActAgent",
+                    $"Recovered pending tool call(s) from checkpoint backup " +
+                    $"(iteration={runtime.Iteration})", runtime);
+            }
+
             yield return CreateStepStarted(runtime.Iteration);
 
             // ── Resume detection ──
-            // If tool calls exist after TryAdvanceIteration, they were either:
-            // 1. Restored from a crash checkpoint (remaining unexecuted tools)
-            // 2. Loaded from PendingToolCalls (interrupt resume)
+            // If tool calls exist after TryAdvanceIteration, they were:
+            // 1. Registered by HandleResumeInterrupts (interrupt-resolved tools)
+            // 2. Recovered from _pendingToolCallBackup (crash recovery)
             // In both cases, skip the LLM call and execute remaining tools directly.
             var isResumingToolExecution = reactRuntime.HasToolCallsInThisIteration;
 

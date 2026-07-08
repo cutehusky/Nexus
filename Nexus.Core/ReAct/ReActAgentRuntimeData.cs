@@ -31,6 +31,15 @@ public class ReActAgentRuntimeData : AgentRuntimeData
     private readonly MessageBuilder _textMessage = new();
     private readonly MessageBuilder _reasoningMessage = new();
 
+    /// <summary>
+    /// Backup of checkpoint-restored tool calls that survives
+    /// <see cref="ResetIterationState"/>. Populated by <see cref="Restore"/>
+    /// and consumed by <see cref="TryRecoverPendingToolCalls"/> inside the
+    /// agent loop, after the iteration advance has already cleared
+    /// <see cref="_toolCallsInThisIteration"/>.
+    /// </summary>
+    private List<PendingToolCall>? _pendingToolCallBackup;
+
     // ── ReAct-specific public API ──
 
     /// <summary>
@@ -219,8 +228,30 @@ public class ReActAgentRuntimeData : AgentRuntimeData
         if (checkpoint is ReActCheckpoint reactCheckpoint &&
             reactCheckpoint.PendingToolCalls is { Count: > 0 })
         {
-            SetToolCalls(reactCheckpoint.PendingToolCalls);
+            // Save to a backup that survives ResetIterationState().
+            // The backup is consumed by TryRecoverPendingToolCalls()
+            // inside the agent loop, after TryAdvanceIteration().
+            // We deliberately do NOT inject into _toolCallsInThisIteration
+            // here — ResetIterationState() would clear them anyway.
+            _pendingToolCallBackup = new List<PendingToolCall>(reactCheckpoint.PendingToolCalls);
         }
+    }
+
+    /// <summary>
+    /// Recovers pending tool calls from the checkpoint backup after
+    /// <see cref="ResetIterationState"/> cleared the runtime list.
+    /// Called once per resume, inside the agent loop, right after
+    /// <see cref="AgentRuntimeData.TryAdvanceIteration"/>.
+    /// </summary>
+    /// <returns>True if tool calls were recovered.</returns>
+    public bool TryRecoverPendingToolCalls()
+    {
+        if (_pendingToolCallBackup is not { Count: > 0 }) 
+            return false;
+
+        SetToolCalls(_pendingToolCallBackup);
+        _pendingToolCallBackup = null;
+        return true;
     }
 
     public override AgentCheckpoint BuildCheckpoint()

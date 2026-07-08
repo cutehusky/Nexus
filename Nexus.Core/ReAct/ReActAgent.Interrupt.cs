@@ -306,12 +306,10 @@ public partial class ReActAgent<T>
     /// For all other interrupts, the resolved payload is injected as a tool result.
     /// Yields <see cref="ToolCallResult"/> events for each resolved tool call.
     /// </summary>
-#pragma warning disable CS1998 // Async method lacks await operators (yield return produces IAsyncEnumerable)
     private async IAsyncEnumerable<IEvent> ApplyResolvedCalls(
         ResolvedToolCall[] resolvedCalls,
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
-#pragma warning restore CS1998
     {
         var reactRuntime = (ReActAgentRuntimeData)runtime;
 
