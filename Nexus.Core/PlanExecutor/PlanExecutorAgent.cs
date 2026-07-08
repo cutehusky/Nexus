@@ -83,9 +83,9 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var globalState = (AdvancedPlanRuntimeData)runtime;
-        globalState.MaxOuterIterations = _config.MaxOuterIterations;
+        globalState.MaxIterations = _config.MaxOuterIterations;
 
-        Logger.LogAgentInfo("PlanExecutorAgent", $"Dual-Layer PlanExecutor starting (maxOuterIterations={globalState.MaxOuterIterations})", globalState);
+        Logger.LogAgentInfo("PlanExecutorAgent", $"Dual-Layer PlanExecutor starting (maxOuterIterations={globalState.Iteration})", globalState);
         await LoadContextAsync(threadId, input, globalState, cancellationToken);
 
         yield return CreateRunStarted(threadId, input);
@@ -97,12 +97,12 @@ public class PlanExecutorAgent<T> : AgentBase<T>
         // Uses ReActAgent<ExecutionPlan> — AgentBase auto-generates
         // JSON Schema from ExecutionPlan type and auto-parses the response.
         // ═══════════════════════════════════════════════════
-        while (globalState.TryAdvanceOuterIteration())
+        while (globalState.TryAdvanceIteration())
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            Logger.LogAgentInfo("PlanExecutorAgent", $"Outer iteration {globalState.OuterIteration}/{globalState.MaxOuterIterations}", globalState);
-            yield return CreateStepStarted(globalState.OuterIteration);
+            Logger.LogAgentInfo("PlanExecutorAgent", $"Outer iteration {globalState.Iteration}/{globalState.MaxIterations}", globalState);
+            yield return CreateStepStarted(globalState.Iteration);
 
             // ── Step 1: Planner ReAct agent thinks and manages the plan ──
             // Planner has management-only tools (AppendPlanStep, DeclareFinished, etc.)
@@ -118,16 +118,15 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             var planContext = globalState.FormatPlanForPrompt();
             var plannerInput = new AgentRunInput
             {
-                RunId = $"{input.RunId}_outer_{globalState.OuterIteration}",
-                InputMessages = globalState.OuterIteration == 1
+                RunId = $"{input.RunId}_outer_{globalState.Iteration}",
+                SystemMessages = [
+                    new SystemMessage { Content = $"[Current plan state]:\n{planContext}" }
+                ],
+                InputMessages = globalState.Iteration == 1
                     ? input.InputMessages
                     : [
-                        new SystemMessage
-                        {
-                            Content = $"[Current Plan State]\n{planContext}"
-                        },
                         new UserTextMessage { Content = "Review the step results below and decide what to do next." }
-                    ]
+                    ],
             };
 
             // Stream the planner's ReAct loop
@@ -164,7 +163,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             if (globalState.IsTaskGloballyFinished)
             {
                 Logger.LogAgentInfo("PlanExecutorAgent", "Planner declared task globally finished.", globalState);
-                yield return CreateStepFinished(globalState.OuterIteration, globalState.IterationUsage);
+                yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
 
                 if (TryGetOutput(globalState.FinalAggregatedResult, out var result))
                 {
@@ -182,7 +181,7 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             if (pendingSteps.Count == 0)
             {
                 Logger.LogAgentInfo("PlanExecutorAgent", "No pending steps to execute. Planner may add more in next iteration.", globalState);
-                yield return CreateStepFinished(globalState.OuterIteration, globalState.IterationUsage);
+                yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
                 continue;
             }
 
@@ -192,14 +191,14 @@ public class PlanExecutorAgent<T> : AgentBase<T>
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 step.Status = StepStatus.InProgress;
-                await foreach (var execEvent in _config.AgentRegistry.ExecuteStepAsync(step, threadId, cancellationToken))
+                await foreach (var execEvent in _config.AgentRegistry.ExecuteStepAsync(step, globalState, threadId, cancellationToken))
                 {
                     yield return execEvent;
                 }
                 await PersistContextAsync(threadId, globalState, cancellationToken);
             }
 
-            yield return CreateStepFinished(globalState.OuterIteration, globalState.IterationUsage);
+            yield return CreateStepFinished(globalState.Iteration, globalState.IterationUsage);
             await PersistContextAsync(threadId, globalState, cancellationToken);
         }
 

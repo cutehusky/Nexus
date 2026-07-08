@@ -35,15 +35,26 @@ public class UpdateStepStatusTool : ToolBase<UpdateStepStatusTool.Parameters>
 
         if (!string.IsNullOrEmpty(parameters.NewStatus))
         {
-            step.Status = parameters.NewStatus.ToLowerInvariant() switch
+            switch (parameters.NewStatus.ToLowerInvariant())
             {
-                "completed" => StepStatus.Completed,
-                "failed" => StepStatus.Failed,
-                "skipped" => StepStatus.Skipped,
-                "pending" => StepStatus.Pending,
-                "in_progress" or "inprogress" => StepStatus.InProgress,
-                _ => step.Status
-            };
+                case "completed":
+                    step.Status = StepStatus.Completed;
+                    break;
+                case "failed":
+                    step.Status = StepStatus.Failed;
+                    break;
+                case "skipped":
+                    step.Status = StepStatus.Skipped;
+                    break;
+                case "pending":
+                    step.Status = StepStatus.Pending;
+                    break;
+                case "in_progress" or "inprogress":
+                    step.Status = StepStatus.InProgress;
+                    break;
+                default:
+                    return Task.FromResult(ToolResult.FromError($"Invalid status '{parameters.NewStatus}'. Valid statuses: completed, failed, skipped, pending, in_progress."));
+            }
         }
 
         if (!string.IsNullOrEmpty(parameters.ExecutionOutput))

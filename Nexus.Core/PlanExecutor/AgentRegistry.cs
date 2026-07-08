@@ -104,6 +104,7 @@ public class AgentRegistry : IAgentRegistry
     /// <inheritdoc />
     public async IAsyncEnumerable<IEvent> ExecuteStepAsync(
         PlanStepState step,
+        AdvancedPlanRuntimeData planState,
         string threadId,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -158,14 +159,35 @@ public class AgentRegistry : IAgentRegistry
         // ── Step 2: Execute the selected agent ──
         var executorAgent = new ReActAgent<string>(agentRegistration.Name, agentRegistration.Name, agentRegistration.Config);
 
+        // Build the executor input using the "global in System, local in User" pattern.
+        // SystemMessage carries the structured plan context (all steps, statuses, results).
+        // UserMessage carries only the current step — the immediate action trigger.
+        var planContext = planState.FormatPlanForPrompt();
         var stepInput = new AgentRunInput
         {
             RunId = $"{threadId}_step_{step.Id}",
+            SystemMessages =
+            [
+                new SystemMessage
+                {
+                    Content =
+                        $"You are an executor agent assisting the main planner. " +
+                        $"Your task is to complete the currently running step.\n\n" +
+                        $"【Current Global Plan Progress】\n{planContext}\n\n" +
+                        $"【Behavior Rules】\n" +
+                        $"1. Only execute the current step (status ▶). Do NOT pre-execute pending (⏳) steps.\n" +
+                        $"2. Use completed step (✅) results as your input references.\n" +
+                        $"3. After completing your step, output a clear, structured conclusion for the planner.\n" +
+                        $"4. You have access to tools — use them to accomplish the task."
+                }
+            ],
             InputMessages =
             [
                 new UserTextMessage
                 {
-                    Content = step.Description
+                    Content = $"Please execute the current step.\n\n" +
+                              $"Step to complete: {step.Description}\n\n" +
+                              $"Use the available tools and the context from previous steps to accomplish it."
                 }
             ]
         };

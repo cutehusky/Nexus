@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using Nexus.Core.Agent;
 using Nexus.Core.LLM;
 
@@ -57,55 +58,21 @@ public class PlanStepState
 /// Extends <see cref="AgentRuntimeData"/> with global plan state tracking
 /// for the Dual-Layer Plan-Execute architecture.
 ///
-/// <para><b>Global State (Source of Truth):</b></para>
-/// <list type="bullet">
-///   <item><description><see cref="PlanSteps"/> — the ordered list of all plan steps with their statuses</description></item>
-///   <item><description><see cref="OuterIteration"/> — tracks the planner's outer loop iteration</description></item>
-///   <item><description><see cref="MaxOuterIterations"/> — hard ceiling for the planner loop</description></item>
-///   <item><description><see cref="IsTaskGloballyFinished"/> — set by <c>DeclareFinished</c> tool</description></item>
-///   <item><description><see cref="FinalAggregatedResult"/> — the final result string when finished</description></item>
-/// </list>
+/// <para>Plan-specific state (steps, finish flag, final result) remains here
+/// since the base class does not have these concepts.</para>
 ///
 /// <para>This data is <b>separate</b> from the per-agent message context (the <c>Messages</c> list).
 /// Planner and executor agents see different message contexts but share this global state.</para>
 /// </summary>
 public class AdvancedPlanRuntimeData : AgentRuntimeData
-{
-    // ── Outer loop iteration ──
-
-    private int _outerIteration;
-
-    /// <summary>
-    /// The current iteration of the outer (planner) loop.
-    /// Each iteration represents one planner ReAct cycle followed by step execution.
-    /// </summary>
-    public int OuterIteration => _outerIteration;
-
-    /// <summary>
-    /// Maximum number of outer loop iterations before forced termination.
-    /// Default: 5
-    /// </summary>
-    public int MaxOuterIterations { get; set; } = 5;
-
-    /// <summary>
-    /// Advances the outer loop iteration counter.
-    /// Returns false if the maximum has been reached.
-    /// </summary>
-    public bool TryAdvanceOuterIteration()
-    {
-        if (_outerIteration >= MaxOuterIterations)
-            return false;
-        _outerIteration++;
-        return true;
-    }
-
+{ 
     // ── Global plan state ──
 
     /// <summary>
     /// The ordered list of all plan steps with their execution statuses.
     /// This is the single source of truth for the plan.
     /// </summary>
-    public List<PlanStepState> PlanSteps { get; } = new();
+    public List<PlanStepState> PlanSteps { get; } = [];
 
     /// <summary>
     /// Whether the planner has declared the task globally finished
@@ -158,37 +125,58 @@ public class AdvancedPlanRuntimeData : AgentRuntimeData
     /// <summary>
     /// Returns the current plan as a formatted string for inclusion
     /// in the planner or executor system prompt.
+    /// Includes global key-value data from <see cref="AgentRuntimeData.StateSnapshot"/>.
     /// </summary>
     public string FormatPlanForPrompt()
     {
-        if (PlanSteps.Count == 0)
-            return "(No steps yet)";
+        var sb = new StringBuilder();
 
-        var lines = new List<string>();
-        foreach (var step in PlanSteps)
+        if (PlanSteps.Count == 0)
         {
-            var statusChar = step.Status switch
+            sb.AppendLine("(No steps yet)");
+        }
+        else
+        {
+            for (int i = 0; i < PlanSteps.Count; i++)
             {
-                StepStatus.Pending => "⏳",
-                StepStatus.InProgress => "▶",
-                StepStatus.Completed => "✅",
-                StepStatus.Failed => "❌",
-                StepStatus.Skipped => "⏭",
-                _ => "❓"
-            };
-            lines.Add($"  [{statusChar}] #{PlanSteps.IndexOf(step) + 1}: {step.Description}");
-            if (step.Status == StepStatus.Completed && !string.IsNullOrEmpty(step.ExecutionOutput))
-            {
-                var preview = step.ExecutionOutput.Length > 80
-                    ? step.ExecutionOutput[..80] + "..."
-                    : step.ExecutionOutput;
-                lines.Add($"       Output: {preview}");
-            }
-            if (step.Status == StepStatus.Failed && !string.IsNullOrEmpty(step.ErrorMessage))
-            {
-                lines.Add($"       Error: {step.ErrorMessage}");
+                var step = PlanSteps[i];
+                var statusChar = step.Status switch
+                {
+                    StepStatus.Pending => "⏳",
+                    StepStatus.InProgress => "▶",
+                    StepStatus.Completed => "✅",
+                    StepStatus.Failed => "❌",
+                    StepStatus.Skipped => "⏭",
+                    _ => "❓"
+                };
+                sb.AppendLine($"  [{statusChar}] #{i + 1}: {step.Description}");
+                if (step.Status == StepStatus.Completed && !string.IsNullOrEmpty(step.ExecutionOutput))
+                {
+                    var preview = step.ExecutionOutput.Length > 80
+                        ? step.ExecutionOutput[..80] + "..."
+                        : step.ExecutionOutput;
+                    sb.AppendLine($"       Output: {preview}");
+                }
+                if (step.Status == StepStatus.Failed && !string.IsNullOrEmpty(step.ErrorMessage))
+                {
+                    sb.AppendLine($"       Error: {step.ErrorMessage}");
+                }
             }
         }
-        return string.Join("\n", lines);
+
+        // Append global key-value data from base StateSnapshot
+        var globalData = StateSnapshot.GetAll();
+        if (globalData.Count > 0)
+        {
+            sb.AppendLine("  ── Global Context ──");
+            foreach (var kvp in globalData)
+            {
+                var valueStr = kvp.Value?.ToString() ?? "";
+                var preview = valueStr.Length > 80 ? valueStr[..80] + "..." : valueStr;
+                sb.AppendLine($"    {kvp.Key}: {preview}");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
     }
 }

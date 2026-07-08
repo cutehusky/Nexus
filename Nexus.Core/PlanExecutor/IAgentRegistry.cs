@@ -20,14 +20,22 @@ public interface IAgentRegistry
 {
     /// <summary>
     /// Executes a sub-agent for the given step and returns its streaming events.
-    /// Creates a fresh run input with the step description, runs the sub-agent,
-    /// and yields all events.
+    /// Creates a fresh run input using the pattern:
+    /// <list type="bullet">
+    ///   <item><description><b>System Message</b> — structured global plan state
+    ///   (all steps with statuses and results) via <paramref name="planState"/>.</description></item>
+    ///   <item><description><b>User Message</b> — the single step description
+    ///   from <paramref name="step"/>.</description></item>
+    /// </list>
+    /// This follows the principle: <b>global in System, local in User</b>.
     /// </summary>
     /// <param name="step">The plan step to execute.</param>
+    /// <param name="planState">The global plan state to inject as system context.</param>
     /// <param name="threadId">The parent thread ID (for correlation).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     IAsyncEnumerable<IEvent> ExecuteStepAsync(
         PlanStepState step,
+        AdvancedPlanRuntimeData planState,
         string threadId,
         CancellationToken cancellationToken);
 }

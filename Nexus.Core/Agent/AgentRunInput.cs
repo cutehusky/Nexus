@@ -25,7 +25,21 @@ public class AgentRunInput
     /// <summary>
     /// The new input messages (typically user messages) to process in this run.
     /// </summary>
-    public IReadOnlyList<MessageBase> InputMessages { get; init; } = [];
+    public IReadOnlyList<UserMessage> InputMessages { get; init; } = [];
+
+    /// <summary>
+    /// Optional system messages that carry the global context for this run.
+    ///
+    /// <para>In the Plan-Execute pattern, the global plan state (all steps,
+    /// their statuses, and results) should be placed here, while the current
+    /// single-step instruction goes into <see cref="InputMessages"/>.
+    /// This follows the principle: <b>global in System, local in User</b>.</para>
+    ///
+    /// <para>These messages are prepended to the message list before the
+    /// agent loop processes the run, establishing background context without
+    /// competing for the LLM's immediate action attention.</para>
+    /// </summary>
+    public IReadOnlyList<SystemMessage>? SystemMessages { get; init; }
 
     /// <summary>
     /// When resuming an interrupted run, contains the resolved responses
