@@ -106,6 +106,7 @@ public class AgentRegistry : IAgentRegistry
         PlanStepState step,
         PlanExecutorAgentRuntimeData planExecutorAgentState,
         string threadId,
+        SubAgentRestoreData? restoreData,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         if (_agents.Count == 0)
@@ -154,6 +155,26 @@ public class AgentRegistry : IAgentRegistry
             }
         }
         
+        // ── Generate sub-agent RunId ──
+        // On restore, use a new RunId with the previous RunId as ParentRunId
+        // so the sub-agent loads the aggregated messages from the interrupted run.
+        string subAgentRunId;
+        string? parentRunId = null;
+
+        if (restoreData != null)
+        {
+            subAgentRunId = $"{threadId}_step_{step.Id}_resume_{Guid.NewGuid():N}";
+            parentRunId = restoreData.PreviousRunId;
+            _logger.LogInfo("AgentRegistry",
+                $"Restoring sub-agent for step '{step.Id}' ({step.Description}): " +
+                $"new RunId='{subAgentRunId}', parent='{parentRunId}', " +
+                $"agent='{agentRegistration.Name}'");
+        }
+        else
+        {
+            subAgentRunId = $"{threadId}_step_{step.Id}";
+        }
+
         // ── Step 2: Execute the selected agent ──
         var executorAgent = new ReActAgent<string>(agentRegistration.Name, agentRegistration.Name, agentRegistration.Config);
 
@@ -163,7 +184,8 @@ public class AgentRegistry : IAgentRegistry
         var planContext = planExecutorAgentState.FormatPlanForPrompt();
         var stepInput = new AgentRunInput
         {
-            RunId = $"{threadId}_step_{step.Id}",
+            RunId = subAgentRunId,
+            ParentRunId = parentRunId,
             SystemMessages =
             [
                 new SystemMessage
@@ -190,7 +212,7 @@ public class AgentRegistry : IAgentRegistry
             ]
         };
 
-        Task<AgentResult<string>> executorResultTask;
+        Task<AgentRunResult<string>> executorResultTask;
         await foreach (var evt in executorAgent.StreamAsync(threadId, stepInput, out executorResultTask, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -293,7 +315,7 @@ public class AgentRegistry : IAgentRegistry
             ]
         };
 
-        Task<AgentResult<AgentSelection>> routerResultTask;
+        Task<AgentRunResult<AgentSelection>> routerResultTask;
 
         await foreach (var _ in routerAgent.StreamAsync(threadId, routerInput, out routerResultTask, cancellationToken))
         {

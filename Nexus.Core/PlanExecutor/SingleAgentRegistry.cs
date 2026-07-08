@@ -41,8 +41,29 @@ public class SingleAgentRegistry : IAgentRegistry
         PlanStepState step,
         PlanExecutorAgentRuntimeData planExecutorAgentState,
         string threadId,
+        SubAgentRestoreData? restoreData,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        // ── Generate sub-agent RunId ──
+        // On restore, use a new RunId with the previous RunId as ParentRunId
+        // so the sub-agent loads the aggregated messages from the interrupted run.
+        string subAgentRunId;
+        string? parentRunId = null;
+
+        if (restoreData != null)
+        {
+            // New branch run from the interrupted sub-agent's run
+            subAgentRunId = $"{threadId}_step_{step.Id}_resume_{Guid.NewGuid():N}";
+            parentRunId = restoreData.PreviousRunId;
+            _logger?.LogInfo("SingleAgentRegistry",
+                $"Restoring sub-agent for step '{step.Id}' ({step.Description}): " +
+                $"new RunId='{subAgentRunId}', parent='{parentRunId}'");
+        }
+        else
+        {
+            subAgentRunId = $"{threadId}_step_{step.Id}";
+        }
+
         var agent = new ReActAgent<string>(
             $"{threadId}_executor",
             _agentName,
@@ -54,7 +75,8 @@ public class SingleAgentRegistry : IAgentRegistry
         var planContext = planExecutorAgentState.FormatPlanForPrompt();
         var input = new AgentRunInput
         {
-            RunId = $"{threadId}_step_{step.Id}",
+            RunId = subAgentRunId,
+            ParentRunId = parentRunId,
             SystemMessages =
             [
                 new SystemMessage
@@ -81,7 +103,7 @@ public class SingleAgentRegistry : IAgentRegistry
             ]
         };
 
-        Task<AgentResult<string>> resultTask;
+        Task<AgentRunResult<string>> resultTask;
 
         await foreach (var evt in agent.StreamAsync(threadId, input, out resultTask, cancellationToken))
         {

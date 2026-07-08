@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Context;
@@ -66,7 +67,7 @@ public class PlanStepState
 /// Planner and executor agents see different message contexts but share this global state.</para>
 /// </summary>
 public class PlanExecutorAgentRuntimeData : AgentRuntimeData
-{ 
+{
     // ── Global plan state ──
 
     /// <summary>
@@ -124,6 +125,32 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
 
     /// <summary>Thread ID used for the current executor sub-agent execution.</summary>
     public string? ExecutorThreadId { get; set; }
+
+    // ── Sub-agent state (for checkpoint restore) ──
+
+    /// <summary>
+    /// The sub-agent's checkpoint data captured at the moment of interrupt.
+    /// Contains iteration, usage, and pending tool calls from the sub-agent's
+    /// <see cref="ReAct.ReActAgentRuntimeData"/>.
+    /// Stored in the PlanExecutorCheckpoint so the sub-agent can be fully
+    /// reconstructed on restore without relying solely on the RunStore.
+    /// </summary>
+    public AgentCheckpoint? SubAgentCheckpoint { get; set; }
+
+    /// <summary>
+    /// The sub-agent's pending interrupts captured at the moment of interrupt.
+    /// These are the interrupts that caused the sub-agent to pause execution.
+    /// Stored in the PlanExecutorCheckpoint so they can be re-injected
+    /// into the sub-agent on restore.
+    /// </summary>
+    public IReadOnlyList<Interrupt>? SubAgentPendingInterrupts { get; set; }
+
+    /// <summary>
+    /// The sub-agent's pending tool calls that were not yet executed when
+    /// the interrupt occurred. These are recovered on restore so the sub-agent
+    /// can continue tool execution without re-invoking the LLM.
+    /// </summary>
+    public IReadOnlyList<PendingToolCall>? SubAgentPendingToolCalls { get; set; }
 
     // ── Checkpoint restore tracking ──
 
@@ -209,7 +236,7 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
         }
 
         // Append global key-value data from base StateSnapshot
-        var globalData = StateSnapshot.GetAll();
+        var globalData = CurrentRun.State.GetAll();
         if (globalData.Count > 0)
         {
             sb.AppendLine("  ── Global Context ──");
@@ -253,6 +280,11 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
             ExecutorRunId = planCheckpoint.ExecutorRunId;
             ExecutorStepId = planCheckpoint.ExecutorStepId;
             ExecutorThreadId = planCheckpoint.ExecutorThreadId;
+
+            // Restore sub-agent state
+            SubAgentCheckpoint = planCheckpoint.SubAgentCheckpoint;
+            SubAgentPendingInterrupts = planCheckpoint.SubAgentPendingInterrupts;
+            SubAgentPendingToolCalls = planCheckpoint.SubAgentPendingToolCalls;
         }
         else
         {
@@ -264,6 +296,9 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
             ExecutorRunId = null;
             ExecutorStepId = null;
             ExecutorThreadId = null;
+            SubAgentCheckpoint = null;
+            SubAgentPendingInterrupts = null;
+            SubAgentPendingToolCalls = null;
         }
 
         CheckpointRestored = true;
@@ -289,7 +324,28 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
             ExecutorRunId = ExecutorRunId,
             ExecutorStepId = ExecutorStepId,
             ExecutorThreadId = ExecutorThreadId,
+            SubAgentCheckpoint = SubAgentCheckpoint,
+            SubAgentPendingInterrupts = SubAgentPendingInterrupts?.ToList(),
+            SubAgentPendingToolCalls = SubAgentPendingToolCalls?.ToList(),
         };
+    }
+
+    /// <summary>
+    /// Captures the current sub-agent state (checkpoint, pending interrupts,
+    /// and pending tool calls) into this runtime data so they are included
+    /// in the next <see cref="BuildCheckpoint"/>.
+    /// </summary>
+    /// <param name="checkpoint">The sub-agent's checkpoint (iteration, usage, pending tool calls).</param>
+    /// <param name="pendingInterrupts">The sub-agent's pending interrupts.</param>
+    /// <param name="pendingToolCalls">The sub-agent's remaining pending tool calls.</param>
+    public void CaptureSubAgentState(
+        AgentCheckpoint? checkpoint,
+        IReadOnlyList<Interrupt>? pendingInterrupts,
+        IReadOnlyList<PendingToolCall>? pendingToolCalls)
+    {
+        SubAgentCheckpoint = checkpoint;
+        SubAgentPendingInterrupts = pendingInterrupts;
+        SubAgentPendingToolCalls = pendingToolCalls;
     }
 
     /// <summary>
@@ -310,5 +366,29 @@ public class PlanExecutorAgentRuntimeData : AgentRuntimeData
         public string? ExecutorRunId { get; init; }
         public string? ExecutorStepId { get; init; }
         public string? ExecutorThreadId { get; init; }
+
+        // ── Sub-agent state for checkpoint restore ──
+
+        /// <summary>
+        /// The sub-agent's checkpoint data (iteration, usage, pending tool calls).
+        /// </summary>
+        public AgentCheckpoint? SubAgentCheckpoint { get; init; }
+
+        /// <summary>
+        /// The sub-agent's pending interrupts that caused the pause.
+        /// </summary>
+        public List<Interrupt>? SubAgentPendingInterrupts { get; init; }
+
+        /// <summary>
+        /// The sub-agent's pending tool calls not yet executed at interrupt time.
+        /// </summary>
+        public List<PendingToolCall>? SubAgentPendingToolCalls { get; init; }
+
+        /// <summary>
+        /// The sub-agent's messages serialized as JSON.
+        /// Deserialized on restore and injected as input to create
+        /// a new sub-agent run with the full conversation history.
+        /// </summary>
+        public string? SubAgentMessagesJson { get; init; }
     }
 }

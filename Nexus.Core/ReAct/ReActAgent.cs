@@ -109,33 +109,28 @@ public partial class ReActAgent<T> : AgentBase<T>
             if (hasResumeError)
                 yield break;
             
+            // ── Resume pending tool calls from interrupted run ──
+            // If the previous run was interrupted during tool execution, there may be
+            // remaining tool calls saved in CurrentRun.PendingToolCalls.
+            // Append them to any tool calls already registered by HandleResumeInterrupts
+            // so they all get executed before the next LLM call.
+            if (runtime.CurrentRun.PendingToolCalls is { Count: > 0 })
+            {
+                Logger.LogAgentInfo("ReActAgent",
+                    $"Appending {runtime.CurrentRun.PendingToolCalls.Count} pending tool call(s) " +
+                    $"from interrupted run for execution before next LLM call...", runtime);
+
+                reactRuntime.AppendToolCalls(runtime.CurrentRun.PendingToolCalls);
+                runtime.CurrentRun.PendingToolCalls = null;
+            }
+            
             // Add input messages for the new branch run after loading parent messages
             runtime.AddNewMessages(input.InputMessages);
+            
             // Persist after loading context and applying resolved interrupts, before the first LLM call
             await PersistContextAsync(threadId, runtime, cancellationToken);
         }
-
-        // ── Resume pending tool calls from interrupted run ──
-        // If the previous run was interrupted during tool execution, there may be
-        // remaining tool calls saved in StateSnapshot.PendingToolCalls.
-        // Append them to any tool calls already registered by HandleResumeInterrupts
-        // so they all get executed before the next LLM call.
-        // NOTE: For crash recovery (Iteration > 0), these will be cleared by
-        // ResetIterationState() inside TryAdvanceIteration(). The crash-recovery
-        // case is handled separately via TryRecoverPendingToolCalls() inside the loop.
-        if (runtime.StateSnapshot.PendingToolCalls is { Count: > 0 })
-        {
-            Logger.LogAgentInfo("ReActAgent",
-                $"Appending {runtime.StateSnapshot.PendingToolCalls.Count} pending tool call(s) " +
-                $"from interrupted run for execution before next LLM call...", runtime);
-
-            reactRuntime.AppendToolCalls(runtime.StateSnapshot.PendingToolCalls);
-            runtime.StateSnapshot.PendingToolCalls = null;
-
-            // Persist the cleared snapshot
-            await PersistContextAsync(threadId, runtime, cancellationToken);
-        }
-
+        
         runtime.MaxIterations = _config.MaxIterations;
         while (runtime.TryAdvanceIteration())
         {
@@ -157,8 +152,9 @@ public partial class ReActAgent<T> : AgentBase<T>
             // ── Resume detection ──
             // If tool calls exist after TryAdvanceIteration, they were:
             // 1. Registered by HandleResumeInterrupts (interrupt-resolved tools)
-            // 2. Recovered from _pendingToolCallBackup (crash recovery)
-            // In both cases, skip the LLM call and execute remaining tools directly.
+            // 2. Not finished in the previous run stored in CurrentRun.PendingToolCalls
+            // 3. Recovered from _pendingToolCallBackup (crash recovery)
+            // In any of these cases, we are resuming tool execution and should skip the LLM call.
             var isResumingToolExecution = reactRuntime.HasToolCallsInThisIteration;
 
             if (isResumingToolExecution)
@@ -188,25 +184,27 @@ public partial class ReActAgent<T> : AgentBase<T>
             var hasToolCalls = reactRuntime.HasToolCallsInThisIteration;
             if (!hasToolCalls) // finish run if no tool calls were generated
             {
-                yield return CreateStepFinished(runtime.Iteration, runtime.IterationUsage);
-
                 // Find the last AssistantTextMessage and convert its content to T
                 if (TryGetFinalResult(runtime.Messages, out var result))
                 {
-                    runtime.StateSnapshot.OutputResult = result;
-                    runtime.SetRunFinished();
+                    runtime.SetRunFinishedSuccessfully(result);
                     await PersistContextAsync(threadId, runtime, cancellationToken);
                     
+                    yield return CreateStepFinished(runtime.Iteration, runtime.IterationUsage);
+                
                     Logger.LogAgentInfo("ReActAgent", $"Final result parsed successfully: {result}", runtime);
                     yield return CreateRunFinished("success", result, runtime.TotalUsage);
                 }
                 else
                 {
-                    runtime.SetRunFinished();
+                    const string errorMsg = "Cannot parse final result from assistant messages.";
+                    runtime.SetRunFinishedWithError(errorMsg);
                     await PersistContextAsync(threadId, runtime, cancellationToken);
                     
-                    Logger.LogAgentInfo("ReActAgent", "Cannot parse final result from assistant messages.", runtime);
-                    yield return CreateRunError("Cannot parse final result from assistant messages.", code: "parse_error", usage: runtime.TotalUsage);
+                    yield return CreateStepFinished(runtime.Iteration, runtime.IterationUsage);
+                    
+                    Logger.LogAgentInfo("ReActAgent", errorMsg, runtime);
+                    yield return CreateRunError(errorMsg, code: "parse_error", usage: runtime.TotalUsage);
                 }
                 
                 yield break;
@@ -216,7 +214,7 @@ public partial class ReActAgent<T> : AgentBase<T>
                 yield return e;
 
             // ── Check for interrupt after tool execution ──
-            if (runtime.StateSnapshot.PendingInterrupts is { Count: > 0 })
+            if (runtime.CurrentRun.PendingInterrupts is { Count: > 0 })
             {
                 yield return CreateStepFinished(runtime.Iteration, runtime.TotalUsage);
                 
@@ -225,7 +223,7 @@ public partial class ReActAgent<T> : AgentBase<T>
                     "interrupt",
                     default,
                     runtime.TotalUsage,
-                    runtime.StateSnapshot.PendingInterrupts
+                    runtime.CurrentRun.PendingInterrupts
                 );
                 yield break;
             }
@@ -234,6 +232,11 @@ public partial class ReActAgent<T> : AgentBase<T>
         }
 
         // Fallback: max iterations reached without a final answer
-        yield return CreateRunError("Maximum iterations reached without producing a final answer.", code: "max_iterations", usage: runtime.TotalUsage);
+        const string maxIterErrorMsg = "Maximum iterations reached without producing a final answer.";
+        runtime.SetRunFinishedWithError(maxIterErrorMsg);
+        await PersistContextAsync(threadId, runtime, cancellationToken);
+        
+        Logger.LogAgentInfo("ReActAgent", maxIterErrorMsg, runtime);
+        yield return CreateRunError(maxIterErrorMsg, code: "max_iterations", usage: runtime.TotalUsage);
     }
 }

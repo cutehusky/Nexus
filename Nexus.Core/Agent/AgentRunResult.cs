@@ -9,7 +9,7 @@ namespace Nexus.Core.Agent;
 /// The client should resolve the interrupts and start a new run via
 /// <see cref="AgentRunInput.ResolvedInterrupts"/>.
 /// </summary>
-public record AgentResult<T>
+public record AgentRunResult<T>
 {
     /// <summary>
     /// The structured output of the agent run.

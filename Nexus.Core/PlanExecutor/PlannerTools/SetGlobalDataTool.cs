@@ -34,7 +34,7 @@ public class SetGlobalDataTool : ToolBase<SetGlobalDataTool.Parameters>
         if (string.IsNullOrWhiteSpace(parameters.Key))
             return Task.FromResult(ToolResult.FromError("Key is required."));
 
-        advanced.StateSnapshot.Set(parameters.Key, parameters.Value ?? string.Empty);
+        advanced.CurrentRun.State.Set(parameters.Key, parameters.Value ?? string.Empty);
 
         return Task.FromResult(ToolResult.FromSuccess(
             $"Global data set: '{parameters.Key}' = '{parameters.Value}'"));

@@ -102,9 +102,9 @@ public partial class ReActAgent<T>
                     : new Dictionary<string, object>();
                 metadata["functionName"] = funcName;
                 metadata["funcArgs"] = funcArgs;
-
-                runtime.StateSnapshot.PendingInterrupts =
-                [
+                
+                // Save interrupt state and remaining tool calls to the runtime
+                reactRuntime.SetRunFinishedWithInterrupt([
                     new Interrupt
                     {
                         Id = interrupt.Id,
@@ -115,14 +115,8 @@ public partial class ReActAgent<T>
                         ResponseSchema = interrupt.ResponseSchema,
                         ExpiresAt = interrupt.ExpiresAt,
                         Metadata = metadata
-                    }
-                ];
-                // Save remaining tool calls (IsInterruptResolved is inferred from empty MessageId)
-                var remainingToolCalls = reactRuntime.ToolCallsInThisIteration.ToList();
-                runtime.StateSnapshot.PendingToolCalls = remainingToolCalls.Count > 0
-                    ? remainingToolCalls
-                    : null;
-                runtime.SetRunFinished();
+                    },
+                ]);
                 await PersistContextAsync(threadId, runtime, cancellationToken);
 
                 yield return CreateToolCallResult(

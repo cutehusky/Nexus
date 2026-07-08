@@ -90,30 +90,6 @@ public class ReActAgentRuntimeData : AgentRuntimeData
     }
 
     /// <summary>
-    /// Registers a tool call from an interrupt resolution.
-    /// Adds to the pending execution list with an empty <c>MessageId</c>
-    /// (indicating it IS from an interrupt resolution), so the execution loop
-    /// uses <c>ExecuteAsyncAfterResolve</c>.
-    ///
-    /// <b>Does NOT create an AssistantMessage</b> — the original tool call's
-    /// AssistantMessage was already added during the initial LLM response.
-    /// Adding another would duplicate the tool call in the message history.
-    /// </summary>
-    public void RegisterInterruptResolvedToolCall(string toolCallId, string functionName, string arguments)
-    {
-        // Use an empty messageId since no AssistantMessage is created.
-        // The original AssistantMessage from the LLM response is already in messages.
-        // Empty MessageId signals that this is an interrupt-resolved tool call.
-        _toolCallsInThisIteration.Add(new PendingToolCall
-        {
-            Id = toolCallId,
-            Name = functionName,
-            Arguments = arguments,
-            MessageId = "", // signals interrupt-resolved
-        });
-    }
-
-    /// <summary>
     /// Removes and returns the first tool call from the pending list.
     /// </summary>
     public void RemoveFirstToolCall()
@@ -262,6 +238,13 @@ public class ReActAgentRuntimeData : AgentRuntimeData
             TotalUsage = TotalUsage,
             PendingToolCalls = _toolCallsInThisIteration.ToList(),
         };
+    }
+
+    public override void SetRunFinishedWithInterrupt(IReadOnlyList<Interrupt> pendingInterrupts)
+    {
+        base.SetRunFinishedWithInterrupt(pendingInterrupts);
+        CurrentRun.PendingToolCalls = _toolCallsInThisIteration.ToList();
+        _toolCallsInThisIteration.Clear();
     }
 
     private sealed class ReActCheckpoint : AgentCheckpoint

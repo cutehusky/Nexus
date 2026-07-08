@@ -31,8 +31,8 @@ public interface IAgent<TOutput>
     /// <param name="threadId"></param>
     /// <param name="input"></param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
-    /// <returns>An <see cref="AgentResult{TOutput}"/> containing the agent's response and execution details.</returns>
-    Task<AgentResult<TOutput>> ExecuteAsync(
+    /// <returns>An <see cref="AgentRunResult{T}"/> containing the agent's response and execution details.</returns>
+    Task<AgentRunResult<TOutput>> ExecuteAsync(
         string threadId,
         AgentRunInput input,
         CancellationToken cancellationToken = default
@@ -41,7 +41,7 @@ public interface IAgent<TOutput>
     IAsyncEnumerable<IEvent> StreamAsync(
         string threadId,
         AgentRunInput input,
-        out Task<AgentResult<TOutput>> resultTask,
+        out Task<AgentRunResult<TOutput>> resultTask,
         CancellationToken cancellationToken = default
     );
 }

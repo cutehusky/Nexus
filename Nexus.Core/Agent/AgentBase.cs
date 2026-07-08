@@ -92,7 +92,7 @@ public abstract class AgentBase<T> : IAgent<T>
     // ── ExecuteAsync wrapper ──
 
     /// <inheritdoc />
-    public async Task<AgentResult<T>> ExecuteAsync(
+    public async Task<AgentRunResult<T>> ExecuteAsync(
         string threadId,
         AgentRunInput input,
         CancellationToken cancellationToken = default)
@@ -101,7 +101,7 @@ public abstract class AgentBase<T> : IAgent<T>
 
         try
         {
-            Task<AgentResult<T>> resultTask;
+            Task<AgentRunResult<T>> resultTask;
             // Drive the stream to completion and get the result via the out parameter
             await foreach (var _ in StreamAsync(threadId, input, out resultTask, cancellationToken))
             {
@@ -113,7 +113,7 @@ public abstract class AgentBase<T> : IAgent<T>
         catch (OperationCanceledException)
         {
             Logger.LogError(GetType().Name, $"Agent execution was cancelled. (runId={input.RunId})");
-            return new AgentResult<T>
+            return new AgentRunResult<T>
             {
                 Success = false,
                 ErrorMessage = "Agent execution was cancelled."
@@ -122,7 +122,7 @@ public abstract class AgentBase<T> : IAgent<T>
         catch (Exception ex)
         {
             Logger.LogError(GetType().Name, $"Agent execution failed: {ex.Message}. (runId={input.RunId})");
-            return new AgentResult<T>
+            return new AgentRunResult<T>
             {
                 Success = false,
                 ErrorMessage = $"Agent execution failed: {ex.Message}"
@@ -134,10 +134,10 @@ public abstract class AgentBase<T> : IAgent<T>
     public IAsyncEnumerable<IEvent> StreamAsync(
         string threadId,
         AgentRunInput input,
-        out Task<AgentResult<T>> resultTask,
+        out Task<AgentRunResult<T>> resultTask,
         CancellationToken cancellationToken = default)
     {
-        var tcs = new TaskCompletionSource<AgentResult<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<AgentRunResult<T>>(TaskCreationOptions.RunContinuationsAsynchronously);
         resultTask = tcs.Task;
         return StreamAsyncInternal(threadId, input, tcs, cancellationToken);
     }
@@ -160,7 +160,7 @@ public abstract class AgentBase<T> : IAgent<T>
     private async IAsyncEnumerable<IEvent> StreamAsyncInternal(
         string threadId,
         AgentRunInput input,
-        TaskCompletionSource<AgentResult<T>> tcs,
+        TaskCompletionSource<AgentRunResult<T>> tcs,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // Generate a unique trace ID for correlating all log entries in this run
@@ -186,7 +186,7 @@ public abstract class AgentBase<T> : IAgent<T>
                     case RunFinished<T> finished:
                         var outcome = finished.Outcome;
                         var success = outcome is null || outcome.Type == "success";
-                        tcs.TrySetResult(new AgentResult<T>
+                        tcs.TrySetResult(new AgentRunResult<T>
                         {
                             Result = finished.Result,
                             Success = success,
@@ -194,7 +194,7 @@ public abstract class AgentBase<T> : IAgent<T>
                         });
                         break;
                     case RunError error:
-                        tcs.TrySetResult(new AgentResult<T>
+                        tcs.TrySetResult(new AgentRunResult<T>
                         {
                             Success = false,
                             ErrorMessage = error.Message
@@ -221,7 +221,7 @@ public abstract class AgentBase<T> : IAgent<T>
                 var message = completedNormally
                     ? "Agent execution completed without a final result."
                     : "Agent execution failed unexpectedly.";
-                tcs.TrySetResult(new AgentResult<T>
+                tcs.TrySetResult(new AgentRunResult<T>
                 {
                     Success = false,
                     ErrorMessage = message
@@ -289,7 +289,7 @@ public abstract class AgentBase<T> : IAgent<T>
                     $"Run '{input.RunId}' is unfinished but has no checkpoint. Cannot resume.");
             }
             
-            runtime.CurrentRun = existingRun;
+            runtime.SetCurrentRun(existingRun);
 
             Logger.LogAgentInfo(GetType().Name,
                 $"Resuming unfinished run '{input.RunId}' (iteration checkpoint may apply)", runtime);
@@ -317,10 +317,10 @@ public abstract class AgentBase<T> : IAgent<T>
                 RunId = input.RunId,
                 ParentRunId = input.ParentRunId,
                 ThreadId = threadId,
-                StateSnapshot = parentRun.StateSnapshot.Clone(),
+                State = parentRun.State.Clone(),
                 IsFinished = false,
             };
-            runtime.CurrentRun = newRun;
+            runtime.SetCurrentRun(newRun);
 
             Logger.LogAgentInfo(GetType().Name,
                 $"Creating new branch run '{input.RunId}' from parent '{input.ParentRunId}'", runtime);
@@ -336,10 +336,10 @@ public abstract class AgentBase<T> : IAgent<T>
             {
                 RunId = input.RunId,
                 ThreadId = threadId,
-                StateSnapshot = new AgentRunSnapshot(),
+                State = new AgentState(),
                 IsFinished = false,
             };
-            runtime.CurrentRun = newRun;
+            runtime.SetCurrentRun(newRun);
 
             Logger.LogAgentInfo(GetType().Name,
                 $"Creating new root run '{input.RunId}' in thread '{threadId}'", runtime);
@@ -365,13 +365,6 @@ public abstract class AgentBase<T> : IAgent<T>
         AgentRuntimeData runtime,
         CancellationToken cancellationToken)
     {
-        if (runtime.CurrentRun == null)
-        {
-            Logger.LogAgentInfo(GetType().Name,
-                "PersistContextAsync: No current run record. Skipping persistence.", runtime);
-            return;
-        }
-
         // Update the checkpoint with current iteration and token usage
         runtime.CurrentRun.Checkpoint = runtime.BuildCheckpoint();
 
@@ -684,11 +677,11 @@ public abstract class AgentBase<T> : IAgent<T>
             Snapshot = new StateSnapshotPayload()
             {
                 Iteration = runtime.Iteration,
-                PendingInterrupts = runtime.StateSnapshot.PendingInterrupts,
+                PendingInterrupts = runtime.CurrentRun.PendingInterrupts,
                 ActiveRunId = string.IsNullOrEmpty(runtime.RunId) ? null : runtime.RunId,
                 ThreadId = runtime.ThreadId,
                 TotalUsage = runtime.TotalUsage,
-                Variables = runtime.StateSnapshot.GetAll(),
+                Variables = runtime.CurrentRun.State.GetAll(),
             }
         };
     }

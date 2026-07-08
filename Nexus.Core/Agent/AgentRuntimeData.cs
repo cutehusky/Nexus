@@ -76,20 +76,19 @@ public class AgentRuntimeData
     /// </summary>
     public string? TraceId { get; init; }
 
-    /// <summary>
-    /// The state snapshot from the current run record.
-    /// Delegates directly to <see cref="RunRecord.StateSnapshot"/>.
-    /// </summary>
-    public AgentRunSnapshot StateSnapshot =>
-        CurrentRun?.StateSnapshot ?? throw new InvalidOperationException(
-            "StateSnapshot is only available when CurrentRun is loaded.");
+    private RunRecord? _currentRun;
+    public void SetCurrentRun(RunRecord runRecord)
+    {
+        _currentRun = runRecord ?? throw new ArgumentNullException(nameof(runRecord));
+    }
 
     /// <summary>
     /// The current run record loaded from <see cref="IRunStore"/>.
     /// Its <see cref="RunRecord.Messages"/> list contains ONLY messages
     /// generated in this run (not parent chain messages).
     /// </summary>
-    public RunRecord? CurrentRun { get; set; }
+    public RunRecord CurrentRun => _currentRun ?? throw new InvalidOperationException(
+        "CurrentRun is not loaded. Call LoadRunAsync() before accessing CurrentRun.");
 
     // ── Message operations ──
 
@@ -172,9 +171,31 @@ public class AgentRuntimeData
             : TotalUsage + usage;
     }
 
-    public void SetRunFinished()
+    public void SetRunFinishedWithError(string errorMessage)
     {
-        CurrentRun?.IsFinished = true;
+        CurrentRun.Result = null;
+        CurrentRun.ErrorMessage = errorMessage;
+        CurrentRun.Success = false;
+        CurrentRun.IsFinished = true;
+    }
+    
+    public virtual void SetRunFinishedWithInterrupt(
+       IReadOnlyList<Interrupt> pendingInterrupts
+    )
+    {
+        CurrentRun.Result = null;
+        CurrentRun.PendingInterrupts = pendingInterrupts;
+        CurrentRun.Success = true;
+        CurrentRun.IsFinished = true;
+    }
+    
+    public void SetRunFinishedSuccessfully<T>(
+        T result
+    ) {
+        CurrentRun.Result = result;
+        CurrentRun.ErrorMessage = null;
+        CurrentRun.Success = true;
+        CurrentRun.IsFinished = true;
     }
 
     public virtual void Restore(AgentCheckpoint checkpoint)

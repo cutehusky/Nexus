@@ -66,7 +66,7 @@ Do not include markdown formatting or any text outside the JSON array."
         Console.WriteLine();
 
         // Stream and capture the structured result via the out parameter
-        Task<AgentResult<BookRecommendation[]>> resultTask;
+        Task<AgentRunResult<BookRecommendation[]>> resultTask;
         await foreach (var evt in structAgent.StreamAsync("demo-thread-struct", structRunInput, out resultTask))
         {
             Utils.ConsolePrintEvent<BookRecommendation[]>(evt);

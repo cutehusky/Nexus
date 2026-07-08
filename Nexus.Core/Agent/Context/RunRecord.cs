@@ -45,10 +45,33 @@ public class RunRecord
     public List<IMessage> Messages { get; set; } = [];
 
     /// <summary>
-    /// State snapshot at the end of this run.
-    /// Contains key-value state data and pending interrupt info.
+    /// Contains the interrupts that caused the previous run to pause.
+    /// Empty list means no pending interrupts.
+    /// Used on resume to correlate resolved interrupts with
+    /// the original interrupt requests.
     /// </summary>
-    public AgentRunSnapshot StateSnapshot { get; set; } = new();
+    public IReadOnlyList<Interrupt> PendingInterrupts { get; set; } = [];
+
+    /// <summary>
+    /// Tool calls that were pending when an interrupt occurred during tool execution.
+    /// On resume, these are executed before the next LLM call to avoid the LLM
+    /// seeing incomplete tool results in the message history.
+    ///
+    /// <para>Each entry carries the tool call identity and optional <see cref="PendingToolCall.MessageId"/>
+    /// referencing the <c>AssistantMessage</c> that originally contained it.
+    /// <c>IsInterruptResolved</c> is inferred from <c>MessageId</c>: if <c>MessageId</c>
+    /// is empty (<c>null</c> or <c>string.Empty</c>), the tool call was registered from
+    /// an interrupt resolution; otherwise it was registered from the LLM stream.</para>
+    ///
+    /// <para>Cleared after execution on resume. Null when no pending tool calls exist.</para>
+    /// </summary>
+    public IReadOnlyList<PendingToolCall>? PendingToolCalls { get; set; }
+
+    /// <summary>
+    /// State snapshot at the end of this run.
+    /// Contains key-value state data and the output result.
+    /// </summary>
+    public AgentState State { get; set; } = new();
 
     /// <summary>
     /// Optional checkpoint for crash recovery.
@@ -57,6 +80,31 @@ public class RunRecord
     /// Set automatically by <see cref="AgentBase{T}.PersistContextAsync"/>.
     /// </summary>
     public AgentCheckpoint? Checkpoint { get; set; }
+
+    /// <summary>
+    /// The final output result produced by the agent run.
+    /// Populated when the run completes with a result (success or interrupt).
+    /// Stored as <see cref="object"/>? to avoid making this generic;
+    /// consumers can cast to the expected type.
+    /// </summary>
+    public object? Result { get; set; }
+
+    /// <summary>
+    /// Whether the run completed successfully.
+    /// When <c>false</c> and <see cref="IsFinished"/> is <c>true</c>,
+    /// indicates the run failed with an error (see <see cref="ErrorMessage"/>).
+    /// When <c>true</c> and <see cref="PendingInterrupts"/> is non-empty,
+    /// the run was paused for human input (not a failure).
+    /// Default is <c>true</c>.
+    /// </summary>
+    public bool Success { get; set; } = true;
+
+    /// <summary>
+    /// Error message if the run failed.
+    /// Populated when <see cref="Success"/> is <c>false</c> and
+    /// the run completed with an error (not an interrupt).
+    /// </summary>
+    public string? ErrorMessage { get; set; }
 
     /// <summary>
     /// Whether this run has completed successfully.

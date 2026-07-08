@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Tasks;
 using Nexus.Core.Agent;
 using Nexus.Core.Agent.Event;
 
@@ -28,14 +27,27 @@ public interface IAgentRegistry
     ///   from <paramref name="step"/>.</description></item>
     /// </list>
     /// This follows the principle: <b>global in System, local in User</b>.
+    ///
+    /// <para>When <paramref name="restoreData"/> is provided (non-null), the registry
+    /// creates the sub-agent with a <b>new</b> RunId and sets the restored data's
+    /// <see cref="SubAgentRestoreData.PreviousRunId"/> as the <c>ParentRunId</c>.
+    /// This causes the sub-agent to load the aggregated messages from the previous
+    /// interrupted run, preserving conversation history across the restore.</para>
     /// </summary>
     /// <param name="step">The plan step to execute.</param>
     /// <param name="planExecutorAgentState">The global plan state to inject as system context.</param>
     /// <param name="threadId">The parent thread ID (for correlation).</param>
+    /// <param name="restoreData">
+    /// Optional restore data captured from a previous interrupted sub-agent run.
+    /// When non-null, the sub-agent is created as a new branch from the previous run
+    /// with the full conversation history preserved. The sub-agent's pending tool calls
+    /// and state snapshot are also reconstructed from this data.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     IAsyncEnumerable<IEvent> ExecuteStepAsync(
         PlanStepState step,
         PlanExecutorAgentRuntimeData planExecutorAgentState,
         string threadId,
+        SubAgentRestoreData? restoreData,
         CancellationToken cancellationToken);
 }

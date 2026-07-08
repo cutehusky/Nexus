@@ -116,7 +116,7 @@ public sealed class FileRunStore : IRunStore
     private static string SerializeRunRecord(RunRecord run)
     {
         var messagesJson = SerializeMessages(run.Messages);
-        var snapshotJson = JsonSerializer.Serialize(run.StateSnapshot, JsonOptions);
+        var snapshotJson = JsonSerializer.Serialize(run.State, JsonOptions);
         var checkpointJson = run.Checkpoint != null
             ? JsonSerializer.Serialize(run.Checkpoint, JsonOptions)
             : "null";
@@ -151,10 +151,10 @@ public sealed class FileRunStore : IRunStore
 
         if (root.TryGetProperty("stateSnapshot", out var snapshotElement))
         {
-            var snapshot = JsonSerializer.Deserialize<AgentRunSnapshot>(
+            var snapshot = JsonSerializer.Deserialize<AgentState>(
                 snapshotElement.GetRawText(), JsonOptions);
             if (snapshot != null)
-                run.StateSnapshot = snapshot;
+                run.State = snapshot;
         }
 
         if (root.TryGetProperty("checkpoint", out var checkpointElement) &&

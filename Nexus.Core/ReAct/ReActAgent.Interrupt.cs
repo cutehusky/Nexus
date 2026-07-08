@@ -6,11 +6,11 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using Nexus.Core.Agent;
+using Nexus.Core.Agent.Context;
 using Nexus.Core.Agent.Event;
 using Nexus.Core.Agent.Messages;
 using Nexus.Core.LLM;
 using Nexus.Core.Logger;
-using Nexus.Core.Tools;
 
 namespace Nexus.Core.ReAct;
 
@@ -135,7 +135,7 @@ public partial class ReActAgent<T>
         AgentRuntimeData runtime)
     {
         var errors = new List<ValidationError>();
-        var pendingInterrupts = runtime.StateSnapshot.PendingInterrupts; // guaranteed > 0
+        var pendingInterrupts = runtime.CurrentRun.PendingInterrupts; // guaranteed > 0
         var inputResolved = input.ResolvedInterrupts!; // guaranteed non-null and > 0
         // ── Structural checks ──
 
@@ -204,7 +204,7 @@ public partial class ReActAgent<T>
         AgentRuntimeData runtime,
         ILogger logger)
     {
-        var pendingInterrupts = runtime.StateSnapshot.PendingInterrupts;
+        var pendingInterrupts = runtime.CurrentRun.PendingInterrupts;
         var pendingByInterruptId = pendingInterrupts.ToDictionary(p => p.Id);
         var assistantMessagesById = BuildAssistantMessageMap(runtime.Messages, logger);
         var errors = new List<ValidationError>();
@@ -329,14 +329,13 @@ public partial class ReActAgent<T>
                     $"Registering tool '{toolCall.FunctionName}' after interrupt resume " +
                     $"for execution in main loop (toolCallId={toolCall.Id})", runtime);
 
-                // RegisterInterruptResolvedToolCall adds the tool call to
-                // the pending list (with empty MessageId, indicating interrupt-resolved)
-                // WITHOUT creating an AssistantMessage — the original tool call's
-                // AssistantMessage was already added during the initial LLM response.
-                reactRuntime.RegisterInterruptResolvedToolCall(
-                    toolCall.Id,
-                    toolCall.FunctionName,
-                    toolCall.FunctionArguments);
+                reactRuntime.AppendToolCalls([new PendingToolCall
+                {
+                    Id = toolCall.Id,
+                    Name = toolCall.FunctionName,
+                    Arguments = toolCall.FunctionArguments,
+                    MessageId = "", // empty indicates this is a resumed interrupt call
+                }]);
             }
             else
             {
@@ -395,7 +394,7 @@ public partial class ReActAgent<T>
         AgentRuntimeData runtime,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var pendingInterrupts = runtime.StateSnapshot.PendingInterrupts;
+        var pendingInterrupts = runtime.CurrentRun.PendingInterrupts;
         switch (pendingInterrupts.Count)
         {
             case 0 when input.ResolvedInterrupts is { Count: > 0 }:
@@ -430,7 +429,7 @@ public partial class ReActAgent<T>
                 await foreach (var e in ApplyResolvedCalls(resolvedCalls, runtime, cancellationToken))
                     yield return e;
 
-                runtime.StateSnapshot.PendingInterrupts = [];
+                runtime.CurrentRun.PendingInterrupts = [];
                 yield break;
             }
             default:
