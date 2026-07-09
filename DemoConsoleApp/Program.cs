@@ -12,6 +12,11 @@ DotEnv.Load();
 var apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
 var endpoint = Environment.GetEnvironmentVariable("OPENAI_API_ENDPOINT") ?? "https://api.deepseek.com";
 var model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "deepseek-v4-flash";
+if (string.IsNullOrEmpty(apiKey))
+{
+    Console.WriteLine("Error: OPENAI_API_KEY environment variable is not set.");
+    return;
+}
 
 // ============================================================
 // Demo Entry Point
