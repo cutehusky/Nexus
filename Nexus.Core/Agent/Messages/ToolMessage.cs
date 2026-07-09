@@ -7,6 +7,18 @@ namespace Nexus.Core.Agent.Messages
     /// </summary>
     public class ToolMessage : MessageBase
     {
+        
+        /// <summary>
+        /// Whether the tool execution completed successfully.
+        /// </summary>
+        public bool IsSuccess { get; init; } = true;
+
+        /// <summary>
+        /// Error message if the tool execution failed.
+        /// Populated when <see cref="IsSuccess"/> is false.
+        /// </summary>
+        public string? Error { get; init; }
+        
         /// <summary>
         /// The unique identifier linking this result to its originating <see cref="AssistantMessage"/>.
         /// </summary>

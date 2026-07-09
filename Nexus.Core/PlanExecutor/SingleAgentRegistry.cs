@@ -37,6 +37,13 @@ public class SingleAgentRegistry : IAgentRegistry
     }
 
     /// <inheritdoc />
+    public IAgent<string>? FindAgentById(string id)
+    {
+        // SingleAgentRegistry always returns the same agent regardless of ID
+        return new ReActAgent<string>(_agentName, _agentName, _config);
+    }
+
+    /// <inheritdoc />
     public async IAsyncEnumerable<IEvent> ExecuteStepAsync(
         PlanStepState step,
         PlanExecutorAgentRuntimeData planExecutorAgentState,

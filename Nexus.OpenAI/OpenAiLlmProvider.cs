@@ -389,20 +389,20 @@ public class OpenAiLlmProvider : ILlmProvider
                             content));
                         break;
                     }
+                    
+                    if (message is SubAgentMessage fallbackSubAgent)
+                    {
+                        messages.Add(ChatMessage.CreateToolMessage(
+                            fallbackSubAgent.ToolCallId,
+                            string.Empty));
+                        break;
+                    }
 
                     // Fallback: if ToolMessage without ITextMessage, use empty content
                     if (message is ToolMessage fallbackTool)
                     {
                         messages.Add(ChatMessage.CreateToolMessage(
                             fallbackTool.ToolCallId,
-                            string.Empty));
-                        break;
-                    }
-                    
-                    if (message is SubAgentMessage fallbackSubAgent)
-                    {
-                        messages.Add(ChatMessage.CreateToolMessage(
-                            fallbackSubAgent.ToolCallId,
                             string.Empty));
                         break;
                     }

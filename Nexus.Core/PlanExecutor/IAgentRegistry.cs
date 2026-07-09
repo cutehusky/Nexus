@@ -18,6 +18,12 @@ namespace Nexus.Core.PlanExecutor;
 public interface IAgentRegistry
 {
     /// <summary>
+    /// Finds a registered agent by its unique ID.
+    /// Returns null if no agent with the given ID is registered.
+    /// </summary>
+    IAgent<string>? FindAgentById(string id);
+
+    /// <summary>
     /// Executes a sub-agent for the given step and returns its streaming events.
     /// Creates a fresh run input using the pattern:
     /// <list type="bullet">

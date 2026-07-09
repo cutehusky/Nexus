@@ -3,6 +3,15 @@ using Nexus.Core.Logger;
 using OpenAI;
 using Nexus.OpenAI;
 using Spectre.Console;
+using dotenv.net;
+
+// Load the .env file into the system environment
+DotEnv.Load();
+
+// Read configuration from environment variables
+var apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+var endpoint = Environment.GetEnvironmentVariable("OPENAI_API_ENDPOINT") ?? "https://api.deepseek.com";
+var model = Environment.GetEnvironmentVariable("OPENAI_MODEL") ?? "deepseek-v4-flash";
 
 // ============================================================
 // Demo Entry Point
@@ -16,10 +25,6 @@ var logger = new FileLogger(
 );
 Console.WriteLine($"Logging to file: {logger.FilePath}");
 
-// Read configuration from environment variables
-var apiKey = "sk-6375a9ca140d4aef8abe616ccc711d86";
-var endpoint = "https://api.deepseek.com";
-var model = "deepseek-v4-flash";
 
 // Create provider with diagnostic logger
 OpenAIClientOptions? clientOptions = null;
@@ -48,6 +53,8 @@ var choice = AnsiConsole.Prompt(
             "3) ReAct Agent with Tool Calls",
             "4) Structured JSON Output",
             "5) [springgreen3]Interactive Agent CLI[/]  ← NEW!",
+            "6) [springgreen3]Workflow Engine (DAG Node System)[/]  ← NEW!",
+            "7) [springgreen3]MVP CLI Chat Component[/]  ← NEW!",
             "[red]Exit[/]"));
 
 AnsiConsole.Clear();
@@ -72,6 +79,14 @@ switch (choice)
 
     case "5) [springgreen3]Interactive Agent CLI[/]  ← NEW!":
         await Demo05_InteractiveAgent.RunAsync(provider, model, logger);
+        break;
+
+    case "6) [springgreen3]Workflow Engine (DAG Node System)[/]  ← NEW!":
+        await Demo06_Workflow.RunAsync();
+        break;
+
+    case "7) [springgreen3]MVP CLI Chat Component[/]  ← NEW!":
+        await Demo07_CliComponent.RunAsync(provider, model, logger);
         break;
 
     case "[red]Exit[/]":
