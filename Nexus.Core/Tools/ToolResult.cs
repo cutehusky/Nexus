@@ -242,10 +242,12 @@ public record ToolResult
     /// </summary>
     /// <param name="prompt">The question or prompt for the selection.</param>
     /// <param name="options">The list of selectable options.</param>
+    /// <param name="allowOther">Whether to allow the user to input a custom text value.</param>
     /// <returns>A <see cref="ToolResult"/> with a selection interrupt.</returns>
     public static ToolResult FromSelectionInterrupt(
         string prompt,
-        IReadOnlyList<string> options)
+        IReadOnlyList<string> options,
+        bool allowOther = false)
     {
         // Format the message with the prompt and available options
         var message = $"{prompt}\n\nOptions:\n" +
@@ -254,7 +256,44 @@ public record ToolResult
         var metadata = new Dictionary<string, object>
         {
             ["options"] = options,
-            ["prompt"] = prompt
+            ["prompt"] = prompt,
+            ["allowOther"] = allowOther
+        };
+
+        var interrupt = new ToolInterrupt
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            Reason = InterruptReasons.Selection,
+            Message = message,
+            Metadata = metadata
+        };
+
+        return FromInterrupt(interrupt);
+    }
+
+    /// <summary>
+    /// Creates an interrupt that asks the user to select multiple options from a list.
+    /// The UI should display the options as checkboxes for multi-selection.
+    /// Corresponds to <see cref="InterruptReasons.Selection"/> with multi-select metadata.
+    /// </summary>
+    /// <param name="prompt">The question or prompt for the selection.</param>
+    /// <param name="options">The list of selectable options.</param>
+    /// <param name="allowOther">Whether to allow the user to input a custom text value.</param>
+    /// <returns>A <see cref="ToolResult"/> with a selection interrupt configured for multi-select.</returns>
+    public static ToolResult FromMultiSelectionInterrupt(
+        string prompt,
+        IReadOnlyList<string> options,
+        bool allowOther = false)
+    {
+        var message = $"{prompt}\n\nOptions (select multiple):\n" +
+                      string.Join("\n", options.Select((o, i) => $"  [ ] {o}"));
+
+        var metadata = new Dictionary<string, object>
+        {
+            ["options"] = options,
+            ["prompt"] = prompt,
+            ["multiSelect"] = true,
+            ["allowOther"] = allowOther
         };
 
         var interrupt = new ToolInterrupt
@@ -318,6 +357,8 @@ public class ToolInterrupt
     /// - "toolArgs": JSON-serialized tool arguments (string)
     /// For type of selection interrupt (Reason = "select_option"), the metadata must also include:
     /// - "options": List of selectable options (array of strings)
+    /// - "multiSelect": Whether multiple selections are allowed (boolean, optional, default false)
+    /// - "allowOther": Whether to allow custom text input (boolean, optional, default false)
     /// </summary>
     public IReadOnlyDictionary<string, object>? Metadata { get; init; }
 }

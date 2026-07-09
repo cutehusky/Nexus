@@ -28,6 +28,20 @@ public static class BuiltInTools
         // ── File system operations ──
         collection.Register(new FileReadTool());
         collection.Register(new FileWriteTool());
+        collection.Register(new FileListTool());
+        collection.Register(new FileFindTool());
+        collection.Register(new FileSearchTool());
+        collection.Register(new FileEditTool());
+        collection.Register(new FileApplyDiffTool());
+        collection.Register(new FileInsertTool());
+        collection.Register(new FileDeleteLinesTool());
+        collection.Register(new FileDeleteTool());
+        collection.Register(new FileRenameTool());
+        collection.Register(new FileCopyTool());
+        collection.Register(new DirectoryCreateTool());
+
+        // ── Command execution ──
+        collection.Register(new CommandExecuteTool());
 
         // ── Utility tools ──
         collection.Register(new CalculateTool());

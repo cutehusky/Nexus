@@ -25,6 +25,19 @@ public sealed record SelectOptionParams : IToolParameter
     /// </summary>
     [ToolParameter("Comma-separated list of options for the user to choose from (e.g., 'daily,weekly,monthly'). Each option should be concise and descriptive.")]
     public string Options { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Whether the user can select multiple options.
+    /// </summary>
+    [ToolParameter("Whether the user can select multiple options (default: false). Set to true to allow multiple selections, which will be returned as a comma-separated list.")]
+    public bool MultiSelect { get; init; }
+
+    /// <summary>
+    /// Whether to allow the user to provide a custom text value instead of selecting from the predefined options.
+    /// When enabled, an "Other" option is shown alongside the predefined choices, letting the user type a custom value.
+    /// </summary>
+    [ToolParameter("Whether to allow the user to input a custom text value instead of selecting from the predefined options (default: false). Set to true to show an 'Other...' option with a text input field.")]
+    public bool AllowOther { get; init; }
 }
 
 /// <summary>
@@ -41,7 +54,7 @@ public sealed class SelectOptionTool : ToolBase<SelectOptionParams>
         "Present the user with a list of options to choose from. " +
         "Use this when the user needs to make a selection from predefined choices. " +
         "Provide a clear prompt explaining the decision and comma-separated options. " +
-        "The user will see all options displayed and can select one. " +
+        "The user will see all options displayed and can select one (or multiple if multiSelect is enabled). " +
         "Prefer this over ask_user when the response should be one of a known set of values.";
 
     /// <summary>
@@ -82,8 +95,14 @@ public sealed class SelectOptionTool : ToolBase<SelectOptionParams>
             .Where(o => !string.IsNullOrEmpty(o))
             .ToList();
 
-        return Task.FromResult(optionsList.Count <= 1 
-            ? ToolResult.FromError("At least two valid options are required for selection. Please provide a comma-separated list of choices.") 
-            : ToolResult.FromSelectionInterrupt(parameters.Prompt, optionsList));
+        if (optionsList.Count == 0)
+            return Task.FromResult(ToolResult.FromError("At least 1 valid options are required for selection. Please provide a comma-separated list of choices."));
+        
+        // if (optionsList.Count <= 1)
+        //     return Task.FromResult(ToolResult.FromError("At least two valid options are required for selection. Please provide a comma-separated list of choices."));
+
+        return Task.FromResult(parameters.MultiSelect
+            ? ToolResult.FromMultiSelectionInterrupt(parameters.Prompt, optionsList, parameters.AllowOther)
+            : ToolResult.FromSelectionInterrupt(parameters.Prompt, optionsList, parameters.AllowOther));
     }
 }
